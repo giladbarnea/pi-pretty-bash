@@ -129,6 +129,8 @@ export async function createBashHighlighter(highlightCode) {
       // Only the tree uses the parsed text; painting reads the original source at the same offsets.
       let text = source;
       let closed = false;
+      // Each masked position is masked once: re-masking the same end would repeat forever on a streaming heredoc.
+      const maskedAt = new Set();
       let tree = parser.parse(text, null, options);
       try {
         for (;;) {
@@ -136,6 +138,7 @@ export async function createBashHighlighter(highlightCode) {
           // tree-sitter-bash ends a heredoc at any line that starts with its delimiter, even indented (JSON under 'JS', '  PY');
           // a terminator must be the whole line, so mask the false one, same length, and parse again.
           const falseEnd = tree.rootNode.descendantsOfType('heredoc_end').find(node => {
+            if (maskedAt.has(node.endIndex - node.text.trimStart().length)) return false;
             const lineEnd = text.indexOf('\n', node.endIndex);
             const line = text.slice(text.lastIndexOf('\n', node.startIndex - 1) + 1, lineEnd < 0 ? text.length : lineEnd);
             return !isTerminator(line, node.text, node.parent?.children.some(child => child?.type === '<<-') ?? false);
@@ -147,6 +150,7 @@ export async function createBashHighlighter(highlightCode) {
           const masked = falseEnd && falseEnd.endIndex - falseEnd.text.trimStart().length;
           text = masked === undefined ? `${text}\n${openLabel}\n` : `${text.slice(0, masked)}\x7f${text.slice(masked + 1)}`;
           closed ||= masked === undefined;
+          if (masked !== undefined) maskedAt.add(masked);
           tree.delete();
           tree = parser.parse(text, null, options);
         }
