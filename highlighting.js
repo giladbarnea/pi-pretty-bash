@@ -131,7 +131,7 @@ export async function createBashHighlighter(highlightCode) {
       let closed = false;
       // Each masked position is masked once: re-masking the same end would repeat forever on a streaming heredoc.
       const maskedAt = new Set();
-      // Each pass masks a distinct heredoc end line or closes the one open heredoc, so passes never exceed lines + 1; past the ceiling, give up on colors.
+      // Backstop: each pass masks a position not masked before, or closes the open heredoc once. Past this ceiling, return the source uncolored.
       const maxPasses = source.split('\n').length + 2;
       let passes = 0;
       let tree = parser.parse(text, null, options);
@@ -141,7 +141,8 @@ export async function createBashHighlighter(highlightCode) {
           // tree-sitter-bash ends a heredoc at any line that starts with its delimiter, even indented (JSON under 'JS', '  PY');
           // a terminator must be the whole line, so mask the false one, same length, and parse again.
           const falseEnd = tree.rootNode.descendantsOfType('heredoc_end').find(node => {
-            if (maskedAt.has(node.endIndex - node.text.trimStart().length)) return false;
+            const at = node.endIndex - node.text.trimStart().length;
+            if (at >= text.length || maskedAt.has(at)) return false;
             const lineEnd = text.indexOf('\n', node.endIndex);
             const line = text.slice(text.lastIndexOf('\n', node.startIndex - 1) + 1, lineEnd < 0 ? text.length : lineEnd);
             return !isTerminator(line, node.text, node.parent?.children.some(child => child?.type === '<<-') ?? false);
