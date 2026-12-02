@@ -1,4 +1,4 @@
-![Staggered dark horizontal lines over muted steel-blue, cyan, violet, and amber light](screenshots/banner.jpg)
+![Flat dark transparent box containing balanced, indented syntax-colored Bash and diff token bars](screenshots/banner.png)
 
 <div align="center">
 
