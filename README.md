@@ -4,7 +4,7 @@
 
 # pi-pretty-bash
 
-> **Bash tool calls should look like Bash.**
+> **Bash tool calls should look like beautiful Bash.**
 
 [![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-pretty-bash.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-pretty-bash)
@@ -21,7 +21,7 @@ Theme-native syntax highlighting, bundled `shfmt` formatting, and crisp result b
 
 ![pi-pretty-bash rendering a compact one-line git command and a numbered multiline curl-and-jq pipeline with a syntax-colored JSON result box](screenshots/hero-bash.png)
 
-*Short commands stay one colored line. Multiline commands open numbered boxes, and complete JSON results highlight automatically.*
+*Short commands stay one colored line. Multiline calls open numbered boxes, and valid JSON highlights automatically.*
 
 ---
 
@@ -37,11 +37,11 @@ Pi 1.5.x & 1.6.x · bundled WASM (`shfmt` + `tree-sitter-bash`) · no system bin
 
 ## Polyglot heredocs
 
-Quote a heredoc delimiter to declare its language — just like a Markdown fence.
+Regex highlighters paint embedded scripts as one flat string. Quote a heredoc delimiter to declare its language.
 
-- **Supported labels:** `'PY'`, `'PYTHON'`, `'JS'`, `'TS'`, `'JSON'`, `'DIFF'`, `'PATCH'`, `'RUBY'` (and aliases) highlight through Pi’s own grammars.
-- **Live while streaming:** heredoc bodies get their language colors before the closing delimiter even arrives.
-- **Predictable fallback:** unquoted delimiters or generic labels like `'EOF'` stay string-colored.
+- **Supported labels:** `'PY'`, `'PYTHON'`, `'JS'`, `'TS'`, `'JSON'`, `'DIFF'`, `'PATCH'`, `'RUBY'` (and aliases) color via Pi’s own grammars.
+- **Live while streaming:** bodies take their language colors before the closing delimiter arrives.
+- **Tricky bodies intact:** lines like `JSON.stringify(...)` inside `'JS'` and tab-indented `<<-` terminators never break; `'EOF'` stays string-colored.
 
 ![Python and diff heredocs syntax-highlighted inside numbered Bash tool boxes](screenshots/heredoc-polyglot.png)
 
@@ -51,46 +51,45 @@ Quote a heredoc delimiter to declare its language — just like a Markdown fence
 
 ## Auto-formatted, never altered
 
-Dense one-liners are hard to audit mid-run. `pi-pretty-bash` cleans up the view without changing a single byte sent to Bash or the model.
+Agents cram chains, subshells, and loops onto one dense line — formatted on screen without touching what runs.
 
-- **Bundled `shfmt`:** indents pipelines, subshells, and chains for display; unparseable input stays as written.
-- **Real `tree-sitter-bash`:** commands, subcommands, flags, strings, variables, operators, and redirections each take your Pi theme’s colors.
-- **Smart collapse & results:** long commands fold the middle (first 5 + last 5 rows); outputs show live duration, real Pi error status (`✗ exit 1`, `✗ timeout`), 10-line visual tails, and truncation counts (`ctrl+o` to expand).
+- **Bundled `shfmt`:** indents pipelines, subshells, and chains for display; invalid or half-typed Bash stays readable as written.
+- **Real `tree-sitter-bash`:** commands, subcommands, flags, launchers (`sudo`, `env`), strings, variables, and operators take your Pi theme’s colors in transparent boxes.
+- **Folds long blocks:** collapsed commands keep first 5 + last 5 rows; `ctrl+o` expands both boxes together.
 
 ![Raw condensed Bash expanded into a numbered shfmt box, alongside a failed test exit box and a truncated log output with ctrl+o expand hint](screenshots/formatting-and-states.png)
 
-*Display-only `shfmt` formatting above; real error status, truncation summary, and tail preview below.*
+*Display-only `shfmt` formatting above; honest failure status, truncation summary, and tail preview below.*
 
 ---
 
-## Transparent & composable
+## Clear results, even in narrow panes
 
-- **No box backgrounds:** borders stay crisp and your terminal background shows straight through.
-- **Renderer-only:** uses `registerToolRenderer()` — never replaces Bash parameters, execution, or model output.
-- **Sanitized display:** strips untrusted ANSI/VT control sequences before styling so noisy command output cannot break the TUI.
-- **Zero redraw tax:** formats and highlights each command once per input and theme; scrolling or redrawing never re-parses past calls.
+Raw output buries exit codes in walls of text, wastes lines on quiet runs, and clips in tight splits.
+
+- **Honest status:** live timer while running, `✓` on success, and `✗ exit` / `✗ timeout` / `✗ aborted` from Pi’s real error flag — never fooled by printed text.
+- **Quiet & truncated runs:** empty output folds to one line (`✓ · 0.1s · no output`); truncated runs show `returned / total` size, a 10-line visual tail, and the full-output path.
+- **Colored JSON:** complete valid JSON up to 200 KiB highlights in theme colors without reformatting.
+- **Fits narrow panes:** headers shed metadata step by step and long commands wrap without losing their end — even with wide Unicode or emoji.
+
+---
+
+## Built for long, messy sessions
+
+Tool renderers run on every frame — sloppy ones lag long transcripts, stall on huge input, or let escape codes corrupt your terminal.
+
+- **No lag in long sessions:** finished calls format and highlight once — zero re-parses per redraw.
+- **Stays responsive on huge input:** work caps and size cutoffs degrade massive or deeply nested commands cleanly to complete plain text.
+- **Strips hostile output:** removes untrusted ANSI escapes, cursor moves, title changes, and clipboard sequences before coloring.
+- **Clean reloads, never hijacks Bash:** reuses WASM across `/reload`, clears timers on exit, and registers as a renderer only (`registerToolRenderer()`).
 
 ---
 
 ## Under the hood
 
-### Guardrails
-
-- **Bash highlighting:** commands up to 16 KiB (within parse work budget); larger input renders complete in plain text.
-- **Heredoc highlighting:** up to 4 KiB cumulative embedded text per command; beyond that keeps Bash string colors.
-- **JSON output:** complete valid JSON up to 200 KiB highlights without reformatting; partial or larger output stays plain.
-
-### Compatibility
-
-- Supports **Pi 1.5.x** and **1.6.x**.
-- Composes with extensions that own or extend Bash; if another extension also draws Bash, load `pi-pretty-bash` first so its renderer wins.
-- Also installs from Git (`pi install git:github.com/giladbarnea/pi-pretty-bash`); keep only one copy enabled.
-
-### Works well with
-
-- [`@giladbarnea/pi-custom-footer`](https://github.com/giladbarnea/custom-footer) — responsive context, prompt cache, cost, and loaded skills around the editor.
-- [`@giladbarnea/pi-keep-cache-warm`](https://github.com/giladbarnea/pi-keep-cache-warm) — keeps prompt caches warm past Pi’s idle limit while waiting on scheduled wake-ups.
-- [`@giladbarnea/pi-simple-team`](https://github.com/giladbarnea/pi-simple-team) — flat, live multi-agent teams in Pi.
+- **Cutoffs:** commands > 16 KiB render complete in plain text; heredoc bodies > 4 KiB per call stay Bash strings; JSON highlights up to 200 KiB.
+- **Compatibility:** Pi **1.5.x** & **1.6.x** (CI-tested). Load `pi-pretty-bash` first if another extension also draws Bash. Also installs via `pi install git:github.com/giladbarnea/pi-pretty-bash` (keep one copy enabled).
+- **Works well with:** [`@giladbarnea/pi-custom-footer`](https://github.com/giladbarnea/custom-footer) · [`@giladbarnea/pi-keep-cache-warm`](https://github.com/giladbarnea/pi-keep-cache-warm) · [`@giladbarnea/pi-simple-team`](https://github.com/giladbarnea/pi-simple-team).
 
 ---
 
@@ -101,4 +100,4 @@ npm ci
 npm test
 ```
 
-106 offline tests cover `shfmt` formatting, `tree-sitter-bash` and streaming heredoc highlighting, JSON output, collapse toggles, sanitization, and Pi renderer composition.
+106 offline tests · [MIT](https://github.com/giladbarnea/pi-pretty-bash/blob/main/LICENSE) · [THIRD_PARTY_NOTICES.md](https://github.com/giladbarnea/pi-pretty-bash/blob/main/THIRD_PARTY_NOTICES.md).
