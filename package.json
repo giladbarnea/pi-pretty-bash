@@ -30,7 +30,10 @@
     "THIRD_PARTY_NOTICES.md",
     "README.md",
     "LICENSE",
-    "screenshots/1.png"
+    "screenshots/banner.jpg",
+    "screenshots/hero-bash.png",
+    "screenshots/heredoc-polyglot.png",
+    "screenshots/formatting-and-states.png"
   ],
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "1.5.* || 1.6.*",
@@ -42,7 +45,8 @@
   "pi": {
     "extensions": [
       "./index.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/giladbarnea/pi-pretty-bash/main/screenshots/hero-bash.png"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.5.*"
