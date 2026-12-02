@@ -72,6 +72,10 @@ Raw output buries exit codes in walls of text, wastes lines on quiet runs, and c
 - **Colored JSON:** complete valid JSON up to 200 KiB highlights in theme colors without reformatting.
 - **Fits narrow panes:** headers shed metadata step by step and long commands wrap without losing their end — even with wide Unicode or emoji.
 
+![52-column narrow tmux split showing wide Unicode and emoji wrapping cleanly inside intact borders, a one-line empty output, and a wrapped piped curl with colored JSON](screenshots/narrow-pane.png)
+
+*52-column split: wide Unicode wraps cleanly, empty runs fold to one line, and JSON stays colored.*
+
 ---
 
 ## Built for long, messy sessions
@@ -89,7 +93,7 @@ Tool renderers run on every frame — sloppy ones lag long transcripts, stall on
 
 - **Cutoffs:** commands > 16 KiB render complete in plain text; heredoc bodies > 4 KiB per call stay Bash strings; JSON highlights up to 200 KiB.
 - **Compatibility:** Pi **1.5.x** & **1.6.x** (CI-tested). Load `pi-pretty-bash` first if another extension also draws Bash. Also installs via `pi install git:github.com/giladbarnea/pi-pretty-bash` (keep one copy enabled).
-- **Works well with:** [`@giladbarnea/pi-custom-footer`](https://github.com/giladbarnea/custom-footer) · [`@giladbarnea/pi-keep-cache-warm`](https://github.com/giladbarnea/pi-keep-cache-warm) · [`@giladbarnea/pi-simple-team`](https://github.com/giladbarnea/pi-simple-team).
+- **Works well with:** [`pi-pretty-codemode`](https://github.com/giladbarnea/pi-pretty-codemode) · [`@giladbarnea/pi-custom-footer`](https://github.com/giladbarnea/custom-footer) · [`@giladbarnea/pi-keep-cache-warm`](https://github.com/giladbarnea/pi-keep-cache-warm) · [`@giladbarnea/pi-simple-team`](https://github.com/giladbarnea/pi-simple-team).
 
 ---
 

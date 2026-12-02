@@ -33,7 +33,8 @@
     "screenshots/banner.png",
     "screenshots/hero-bash.png",
     "screenshots/heredoc-polyglot.png",
-    "screenshots/formatting-and-states.png"
+    "screenshots/formatting-and-states.png",
+    "screenshots/narrow-pane.png"
   ],
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "1.5.* || 1.6.*",
