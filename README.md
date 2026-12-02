@@ -55,7 +55,7 @@ Agents cram chains, subshells, and loops onto one dense line — hard to scan wh
 Regex highlighters misfire on flags and builtins, and paint embedded scripts as one flat string.
 
 - **Understands Bash:** commands, subcommands (`git fetch`), flags, launchers (`sudo`, `env`), redirections, globs, and variables each get distinct roles.
-- **Live polyglot heredocs:** quoted labels (`<<'PY'`, `<<'JS'`, `<<'TS'`, `<<'JSON'`, `<<'DIFF'`, `<<'RUBY'`) color their body while streaming, before the terminator arrives.
+- **Live polyglot heredocs:** quoted labels such as `<<'PY'`, `<<'JS'`, or `<<'JSON'` color their body while streaming, before the terminator arrives.
 - **Handles tricky bodies:** lines like `JSON.stringify(...)` inside `'JS'` and tab-indented `<<-` terminators never break highlighting.
 - **Matches your theme:** zero hardcoded colors, transparent boxes, and instant recoloring on theme switches.
 
