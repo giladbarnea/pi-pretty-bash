@@ -1,21 +1,29 @@
----
-last_updated: 2026-11-22T11-40
----
+![Brushed matte charcoal anodized aluminum slats in staggered tiers catching muted steel-blue, warm ochre, and quiet sage light along thin beveled edges](assets/banner.jpg)
 
 <div align="center">
 
-# pi-pretty-bash
+# Pretty Bash
 
-> **Bash tool calls should look like Bash.**
+> **Readable, grammar-colored Bash — formatted on the fly and built for long sessions.**
 
-[![pi extension](https://img.shields.io/badge/pi-extension-blueviolet)](https://github.com/earendil-works/pi)
-[![npm version](https://img.shields.io/npm/v/%40giladbarnea%2Fpi-pretty-bash?logo=npm)](https://www.npmjs.com/package/@giladbarnea/pi-pretty-bash)
-[![license](https://img.shields.io/github/license/giladbarnea/pi-pretty-bash)](LICENSE)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-pretty-bash.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-pretty-bash)
+[![npm downloads](https://shieldcn.dev/npm/dm/%40giladbarnea%2Fpi-pretty-bash.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-pretty-bash)
+[![CI tests](https://shieldcn.dev/github/ci/giladbarnea/pi-pretty-bash.svg?workflow=test.yml&branch=main&variant=secondary)](https://github.com/giladbarnea/pi-pretty-bash/actions/workflows/test.yml)
+[![Pi 1.5 and 1.6](https://shieldcn.dev/badge/Pi-1.5_%7C_1.6.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![shfmt bundled](https://shieldcn.dev/badge/shfmt-bundled.svg?variant=secondary)](https://github.com/mvdan/sh)
+[![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
+[![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-pretty-bash.svg?variant=secondary)](LICENSE)
 
-`pi-pretty-bash` gives Bash commands and results a compact boxed display with theme-aware syntax colors.
+A drop-in Bash renderer for [Pi](https://github.com/earendil-works/pi) — zero config, zero system binaries, and zero changes to what runs.
 
 </div>
+
+![Pretty Bash rendering a short command with syntax-colored JSON output followed by a multiline Python heredoc with Bash and Python colors in numbered transparent boxes](assets/hero-bash.png)
+
+*Short commands stay one line with colored JSON results; multiline calls and labelled heredocs get numbered, transparent boxes.*
+
+---
 
 ## Install
 
@@ -23,26 +31,92 @@ last_updated: 2026-11-22T11-40
 pi install npm:@giladbarnea/pi-pretty-bash
 ```
 
-Alternatively, install from Git with `pi install git:github.com/giladbarnea/pi-pretty-bash`, or use `pi install /path/to/pi-pretty-bash` for development. Enable only one copy, then start a new Pi session or run `/reload`.
+Pi 1.5.x & 1.6.x · no system `shfmt` needed · zero config · reload with `/reload`.
 
-## Rich Bash layout without replacing the Bash tool
+---
 
-Dense Bash gets readable spacing and indentation from [shfmt](https://github.com/mvdan/sh), bundled through dprint with no system binary needed. Only the display is formatted. Execution and model context keep the original command. Unparseable input stays as written.
+## Cramped one-liners become readable Bash
 
-Short commands get syntax colors in the header. Multiline formatted commands get numbered boxes, and long commands wrap without losing their end. Boxes paint no background, so the terminal background shows through. Result boxes show status, elapsed time and line counts. Pi's tool expansion toggle governs both boxes. Collapsed, a command box over ten rows shows its first and last five, and results show ten visual tail rows; expansion shows the complete command and returned text.
+Agents cram chains, subshells, and loops onto one dense line. Pretty Bash formats them into indented, numbered code on screen — without touching what executes.
 
-Commands are parsed with [tree-sitter-bash](https://github.com/tree-sitter/tree-sitter-bash) and colored with Pi theme colors: command names, subcommands, flags, strings, variables, operators and redirections each get their own color. A quoted heredoc delimiter names its body's language, like a Markdown fence: `'PY'`, `'JS'`, `'TS'`, `'JSON'`, `'DIFF'`, `'RUBY'` and a few aliases get that language's colors from Pi's own highlighter, even while the command is still streaming. Other delimiters such as `'EOF'` keep string colors. Commands over 16 KiB, or too expensive to parse, stay complete in plain text; heredoc bodies beyond 4 KiB per command keep string colors.
+![Auto-formatted display turning a cramped semicolon-chained command into indented numbered Bash, and a collapsed 15-line script keeping both ends of input and tail of output](assets/format-and-collapse.png)
 
-Complete valid JSON up to 200 KiB gets Pi's JSON colors without reformatting. Larger JSON, partial output and unrecognized formats stay plain. Rendering never cuts or changes the result sent to the model. Failure captions use Pi's error flag, not text that merely resembles an exit-status message.
+*Dense commands unwrap cleanly on screen; `Ctrl+O` collapses and expands both boxes together.*
 
-Source-provided terminal formatting and control characters are removed before display. The renderer then applies its own colors; tool results and programmatic data remain unchanged.
+- **Display-only formatting:** your shell runs the exact command the agent wrote; model context stays unchanged.
+- **Zero setup:** `shfmt` ships in WASM — nothing to install.
+- **Streams without breaking:** half-typed or invalid Bash stays readable as written, then snaps into shape once valid.
+- **Both boxes fold cleanly:** long commands keep first 5 + last 5 lines; long outputs keep the last 10 visual lines.
 
-The extension uses `registerToolRenderer()` without replacing Bash parameters or execution. Timers stop when calls finish, the agent run ends or the session shuts down.
+---
 
-## Compatibility
+## Real Bash grammar & polyglot heredocs
 
-`pi-pretty-bash` supports Pi `1.5.*` and `1.6.*`. Other extensions can own the Bash tool and add parameters without changing this rendering. If another extension also draws Bash, load pretty-bash first to select this display. Broader terminal-layout extensions may still style the surrounding tool block.
+Regex highlighters guess and misfire. Pretty Bash parses real Bash syntax in your active Pi theme — and highlights embedded scripts while they still stream in.
+
+- **Understands structure:** commands, subcommands (`git fetch`), flags, launchers (`sudo`, `env`), redirections, globs, and variables each get distinct roles.
+- **Live polyglot heredocs:** quoted labels (`<<'PY'`, `<<'JS'`, `<<'TS'`, `<<'JSON'`, `<<'DIFF'`, `<<'RUBY'`) color their body live, before the terminator arrives.
+- **Unfazed by tricky bodies:** lines like `JSON.stringify(...)` inside `'JS'` or tab-indented `<<-` terminators never break highlighting.
+- **Matches your terminal:** zero hardcoded colors, transparent boxes, and instant recoloring on theme switches.
+
+---
+
+## Clear results at a glance
+
+![Three rendered states: failed command with exit code promoted to caption alongside a quiet no-output command, truncated output with returned and total sizes plus full output path, and a 52-column narrow pane wrapping cleanly](assets/results-and-states.png)
+
+*Exit codes, truncation sizes, and quiet successes stay scannable — even in narrow tmux splits.*
+
+- **Honest status:** live timer while running, `✓` on success, and `✗` exit/timeout/aborted from Pi's error flag — never fooled by printed text.
+- **Colored JSON output:** complete JSON results get theme-native colors automatically, without reformatting.
+- **No wasted space:** empty output folds to one quiet line (`✓ · 0.2s · no output`); truncated results show `returned / total` size and the full-output path.
+- **Fits narrow panes:** headers shed details gracefully and long commands wrap without losing their end — even with wide Unicode or emoji.
+
+---
+
+## Built for long, messy sessions
+
+A tool renderer runs on every frame of every session. Pretty Bash stays invisible because the hard parts are handled underneath:
+
+- **Zero lag in long sessions:** each call is formatted and highlighted once — a 200-call transcript does **0 formats and 0 parses per frame**.
+- **Never freezes on huge input:** work caps keep massive or deeply nested commands responsive, degrading cleanly to complete plain text.
+- **Safe against hostile output:** strips untrusted ANSI escapes, cursor moves, title changes, and clipboard sequences before coloring.
+- **Clean reloads, no leaks:** reuses its WASM grammar across `/reload` and clears every timer on finish, abort, or shutdown.
+- **Doesn't hijack Bash:** registers as a renderer only, so extensions customizing Bash execution or output limits keep working.
+
+---
+
+## Under the hood
+
+### Highlighting & budgets
+
+- **Parsers:** bundled `tree-sitter-bash` (WASM, extended `nvim-treesitter` query) + bundled `shfmt` (`@dprint/shfmt`) — no native builds.
+- **Heredoc labels:** `'PY'`, `'PYTHON'`, `'PYEOF'`, `'JS'`, `'JAVASCRIPT'`, `'NODE'`, `'JXA'`, `'TS'`, `'JSON'`, `'PATCH'`, `'DIFF'`, `'RUBY'`. Other labels like `'EOF'` stay Bash strings.
+- **Safety cutoffs:** commands > 16 KiB stay plain; heredoc bodies > 4 KiB per call stay Bash strings; JSON colors up to 200 KiB. Model data is never altered.
+
+### Compatibility
+
+- Supports **Pi 1.5.x & 1.6.x** (CI-tested on both).
+- Uses `registerToolRenderer()` without replacing Bash parameters or execution. Load `pi-pretty-bash` first if another extension also draws Bash.
+
+### Works well with
+
+- [`pi-pretty-codemode`](https://github.com/giladbarnea/pi-pretty-codemode) — reuses this tree-sitter highlighter for nested Code Mode calls.
+- [`@giladbarnea/pi-custom-footer`](https://github.com/giladbarnea/custom-footer) — live context, prompt cache, cost, and loaded skills around Pi's editor.
+- [`@giladbarnea/pi-simple-team`](https://github.com/giladbarnea/pi-simple-team) — flat, live multi-agent teams in Pi.
+
+---
+
+## Development
+
+```sh
+npm ci --ignore-scripts
+npm test
+node bench/redraw.mjs
+```
+
+106 offline tests cover formatting, tree-sitter & streaming heredocs, 1–120 column layouts, transparency, sanitization, 200-call redraw caching, and `/reload` WASM reuse.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · Bundled grammar notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
