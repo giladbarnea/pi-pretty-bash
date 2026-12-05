@@ -5,7 +5,8 @@ export type BashTheme = {
 };
 
 export type BashHighlighter = {
-  highlight(source: string, theme: BashTheme): string;
+  /** `formatJavascript` reshapes the display of JavaScript heredoc bodies that end at their own terminator. */
+  highlight(source: string, theme: BashTheme, formatJavascript?: (source: string) => string): string;
   dispose(): void;
 };
 

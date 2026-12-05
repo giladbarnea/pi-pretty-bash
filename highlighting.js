@@ -76,6 +76,21 @@ function isTerminator(line, delimiter, stripsTabs) {
   return (stripsTabs ? line.replace(/^\t+/, '') : line) === delimiter;
 }
 
+/** Whether a heredoc ends at its own terminator line within the source, not at a synthetic close past it.
+ * @param {import('web-tree-sitter').Node} redirect
+ * @param {string} source
+ * @param {string} label
+ * @returns {boolean}
+ * @example closedInSource(redirect, "node <<'JS'\n1\nJS", 'JS') === true
+ */
+function closedInSource(redirect, source, label) {
+  const end = redirect.namedChildren.find(node => node?.type === 'heredoc_end');
+  if (!end || end.endIndex > source.length) return false;
+  const lineEnd = source.indexOf('\n', end.startIndex);
+  const line = source.slice(source.lastIndexOf('\n', end.startIndex - 1) + 1, lineEnd < 0 ? source.length : lineEnd);
+  return isTerminator(line, label, redirect.children.some(child => child?.type === '<<-'));
+}
+
 /** Map a query capture to a style index; unknown authored captures fail at startup.
  * @param {string} name
  * @returns {number | undefined}
@@ -122,7 +137,7 @@ export async function createBashHighlighter(highlightCode) {
   const parser = new Parser().setLanguage(language);
   let disposed = false;
   return {
-    highlight(source, theme) {
+    highlight(source, theme, formatJavascript) {
       if (disposed || source.length > MAX_SOURCE_LENGTH) return source;
       let remaining = MAX_WORK_CHECKS;
       const options = { progressCallback: () => --remaining <= 0 };
@@ -187,7 +202,11 @@ export async function createBashHighlighter(highlightCode) {
           if (embeddedLength + end - bodyStart > MAX_EMBEDDED_LENGTH) continue;
           embeddedLength += end - bodyStart;
           output += paint(source.slice(position, bodyStart), owners.subarray(position, bodyStart), theme);
-          output += highlightCode(source.slice(bodyStart, end), language).join('\n');
+          const bodySource = source.slice(bodyStart, end);
+          // The body runs up to its terminator, so a <<- terminator's leading tabs end it; they stay out of the formatter.
+          const code = bodySource.slice(0, bodySource.lastIndexOf('\n') + 1);
+          const display = formatJavascript && language === 'javascript' && closedInSource(redirect, source, label) ? formatJavascript(code) + bodySource.slice(code.length) : bodySource;
+          output += highlightCode(display, language).join('\n');
           position = end;
         }
         return output + paint(source.slice(position), owners.subarray(position), theme);
