@@ -22,21 +22,38 @@ function stubFormatter() {
   return { calls, format: source => { calls.push(source); return source.trim() === COMPACT ? FORMATTED : source; } };
 }
 
-const codemode = format => pi => { pi.events.on(CHANNEL, request => { request.format = format; }); };
+// Codemode also lends its newest-256 window over call IDs; this stand-in keeps the newest `limit` of the IDs it is given.
+const newestWindow = (limit = 256) => () => {
+  let ids = [];
+  return { sync(list) { ids = [...list]; }, add(id) { ids.push(id); }, includes: id => ids.slice(-limit).includes(id) };
+};
+const codemode = (format, createPreviewWindow = newestWindow()) => pi => {
+  pi.events.on(CHANNEL, request => { request.format = format; request.createPreviewWindow = createPreviewWindow; });
+};
 
-async function withSession(factories, use) {
+/** An assistant message as Pi saves it, calling `name` with `id`. */
+const savedCall = (id, name = "bash", args = { command: COMMAND }) => ({
+  role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }], api: "fixture", provider: "fixture", model: "fixture",
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  stopReason: "toolUse", timestamp: Date.now(),
+});
+
+/** Run `use` on a real Pi session whose saved history holds `saved` assistant messages. */
+async function withSession(factories, use, saved = []) {
   const directory = mkdtempSync(join(tmpdir(), "pretty-bash-format-"));
   const settingsManager = SettingsManager.inMemory({});
   const loader = new DefaultResourceLoader({ cwd: directory, agentDir: directory, settingsManager, noExtensions: true, noSkills: true, noThemes: true, noContextFiles: true, noPromptTemplates: true, extensionFactories: factories });
   await loader.reload();
   assert.deepEqual(loader.getExtensions().errors, []);
-  const { session } = await createAgentSession({ cwd: directory, resourceLoader: loader, settingsManager, sessionManager: SessionManager.inMemory(directory) });
+  const sessionManager = SessionManager.inMemory(directory);
+  for (const message of saved) sessionManager.appendMessage(message);
+  const { session } = await createAgentSession({ cwd: directory, resourceLoader: loader, settingsManager, sessionManager });
   try {
     await session.bindExtensions({});
     const native = createBashToolDefinition(directory);
     const definition = { ...native, ...session.extensionRunner.resolveToolRenderers("bash", () => native) };
-    const call = (args, { argsComplete = true } = {}) => {
-      const component = new ToolExecutionComponent("bash", "fixture", args, { showImages: false }, definition, { requestRender() {} }, directory);
+    const call = (args, { argsComplete = true, id = "fixture" } = {}) => {
+      const component = new ToolExecutionComponent("bash", id, args, { showImages: false }, definition, { requestRender() {} }, directory);
       component.setExpanded(true);
       if (argsComplete) component.setArgsComplete();
       return { component, plain: (width = 100) => component.render(width).map(stripVTControlCharacters).join("\n") };
@@ -97,7 +114,33 @@ test("a saved-history row, which Pi draws without completing its arguments, form
     component.updateResult({ content: [{ type: "text", text: "1\ndone" }], details: undefined, isError: false });
     assert.match(plain(), formattedBody, "A row with its final result had complete arguments, so its body is formatted");
     assert.equal(calls.length, 1);
-  });
+  }, [savedCall("fixture")]);
+});
+
+/** Draw a saved call as Pi's chat rebuild does: full arguments, no setArgsComplete, then its saved result. */
+function savedRow(call, id) {
+  const row = call({ command: COMMAND }, { argsComplete: false, id });
+  row.component.updateResult({ content: [{ type: "text", text: "1\ndone" }], details: undefined, isError: false });
+  return row.plain();
+}
+
+test("only the newest 256 saved Bash calls format their JS heredocs; other tools do not count, and live rows always format", async () => {
+  const { format } = stubFormatter();
+  const saved = Array.from({ length: 257 }, (_, index) => savedCall(`saved-${index}`));
+  saved.splice(100, 0, ...Array.from({ length: 10 }, (_, index) => savedCall(`read-${index}`, "read", { path: "x" })));
+  await withSession([prettyBash, codemode(format)], ({ call }) => {
+    assert.match(savedRow(call, "saved-0"), originalBody, "The 257th-newest saved Bash call shows its body as written");
+    assert.match(savedRow(call, "saved-1"), formattedBody, "The 256th-newest saved Bash call is formatted");
+    assert.match(savedRow(call, "saved-256"), formattedBody, "The newest saved Bash call is formatted");
+    assert.match(call({ command: COMMAND }, { id: "live" }).plain(), formattedBody, "A live call formats once its arguments complete");
+  }, saved);
+});
+
+test("exactly 256 saved Bash calls all format their JS heredocs", async () => {
+  const { format } = stubFormatter();
+  await withSession([prettyBash, codemode(format)], ({ call }) => {
+    assert.match(savedRow(call, "saved-0"), formattedBody, "The oldest of 256 saved Bash calls is still formatted");
+  }, Array.from({ length: 256 }, (_, index) => savedCall(`saved-${index}`)));
 });
 
 test("a stream aborted before the closing delimiter gets its final error result and stays original", async () => {

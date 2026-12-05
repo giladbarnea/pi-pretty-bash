@@ -28,11 +28,15 @@ export async function mountSession(commands, { width = 120, expanded = false, th
   initTheme(themeName, false);
   const native = createBashToolDefinition(process.cwd());
   const events = createEventBus();
-  if (formatJavascript) events.on("pi-pretty-bash:javascript-formatter", request => { request.format = formatJavascript; });
+  // Every saved call counts as among the newest: the cutoff is not what this mount measures.
+  if (formatJavascript) events.on("pi-pretty-bash:javascript-formatter", request => {
+    request.format = formatJavascript;
+    request.createPreviewWindow = () => ({ sync() {}, add() {}, includes: () => true });
+  });
   const handlers = new Map();
   let resolver;
   await prettyBash({ registerToolRenderer: registered => { resolver = registered; }, on: (event, handler) => { handlers.set(event, handler); }, events });
-  handlers.get("session_start")();
+  handlers.get("session_start")({ type: "session_start" }, { sessionManager: { buildContextEntries: () => [] } });
   const definition = { ...native, ...resolver("bash", () => native) };
   const ui = { requestRender() {} };
   const components = commands.map((command, index) => {

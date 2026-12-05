@@ -5,6 +5,7 @@ import {
   truncateToVisualLines,
   type BashToolDetails,
   type ExtensionAPI,
+  type ExtensionContext,
   type Theme,
   type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
@@ -28,11 +29,16 @@ const COMMAND_COLORS = [
 // so whether one deferred grammar, diff, colors this probe tells which grammar set highlighted a heredoc body.
 const GRAMMAR_PROBE = "-a\n+b";
 // Pretty Bash carries no JavaScript formatter. At session start it emits a request on Pi's extension event bus;
-// Pretty Codemode, when loaded, answers by setting `format` to its own formatter. Unanswered, bodies stay as written.
+// Pretty Codemode, when loaded, answers with its formatter (`format`) and the newest-256 window its own previews use
+// (`createPreviewWindow`), so saved calls format only among the newest 256 Bash calls. Unanswered, bodies stay as written.
 const JAVASCRIPT_FORMATTER_CHANNEL = "pi-pretty-bash:javascript-formatter";
 
 type BashArguments = { command?: string; timeout?: number };
 type FormatJavascript = (source: string) => string;
+/** Pretty Codemode's window over the chat's newest calls; see its src/previews.ts. */
+type PreviewWindow = { sync(toolCallIds: Iterable<string>): void; add(toolCallId: string): void; includes(toolCallId: string, owner: object, invalidate: () => void): boolean };
+type FormatterRequest = { format?: FormatJavascript; createPreviewWindow?: () => PreviewWindow };
+type SavedEntry = { type: string; message?: { role?: string; content?: unknown } };
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
 type PreparedCommand = { input: string; colors: string; highlighter: BashHighlighter; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; firstLineColored: string };
 type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript };
@@ -108,6 +114,15 @@ function formatCommand(command: string): string {
     if (error instanceof Error && error.constructor === Error) return command;
     throw error;
   }
+}
+
+/** Top-level Bash call IDs in the entries Pi rebuilds the chat from, oldest first.
+ * @example bashCallIds([{ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "bash", id: "a" }] } }]) // ["a"]
+ */
+function bashCallIds(entries: Iterable<SavedEntry>): string[] {
+  return Array.from(entries).flatMap(({ type, message }) => type === "message" && message?.role === "assistant" && Array.isArray(message.content)
+    ? (message.content as { type?: unknown; name?: unknown; id?: unknown }[]).flatMap(block => block.type === "toolCall" && block.name === "bash" && typeof block.id === "string" ? [block.id] : [])
+    : []);
 }
 
 /** Format each JavaScript body once; a declined body is cached too.
@@ -243,11 +258,18 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
   const stopTimers = (): void => { for (const state of active) finish(state); };
   pi.on("agent_end", stopTimers);
   pi.on("session_shutdown", () => { stopTimers(); highlighter.dispose(); });
-  let formatJavascript: FormatJavascript | undefined;
-  pi.on("session_start", () => {
-    const request: { format?: FormatJavascript } = {};
+  let javascript: { format: FormatJavascript; savedCalls: PreviewWindow } | undefined;
+  const syncSavedCalls = (_event: unknown, context: ExtensionContext): void => javascript?.savedCalls.sync(bashCallIds(context.sessionManager.buildContextEntries()));
+  pi.on("session_start", (event, context) => {
+    const request: FormatterRequest = {};
     pi.events.emit(JAVASCRIPT_FORMATTER_CHANNEL, request);
-    formatJavascript = request.format;
+    javascript = request.format && request.createPreviewWindow ? { format: request.format, savedCalls: request.createPreviewWindow() } : undefined;
+    syncSavedCalls(event, context);
+  });
+  pi.on("session_tree", syncSavedCalls);
+  pi.on("session_compact", syncSavedCalls);
+  pi.on("tool_execution_start", event => {
+    if (!event.parentToolCallId && event.toolName === "bash") javascript?.savedCalls.add(event.toolCallId);
   });
 
   const renderers: ToolRenderers = {
@@ -263,8 +285,11 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
       if (!context.isPartial) finish(state);
       const { command, timeout } = (args ?? {}) as BashArguments;
       // Format only complete arguments: Pi can draw a closed heredoc while the model is still sending them.
-      // Saved calls never get argsComplete when Pi rebuilds the chat, but their final result proves the arguments ended.
-      const format = (context.argsComplete || !context.isPartial) && formatJavascript ? (state.formatJavascript ??= cachedJavascriptFormat(formatJavascript)) : undefined;
+      // Saved calls never get argsComplete when Pi rebuilds the chat, but their final result proves the arguments ended;
+      // like Codemode's previews, only the newest 256 of them are formatted.
+      const format = javascript && (context.argsComplete || (!context.isPartial && javascript.savedCalls.includes(context.toolCallId, state, context.invalidate)))
+        ? (state.formatJavascript ??= cachedJavascriptFormat(javascript.format))
+        : undefined;
       return commandRows(preparedCommand(state, command ?? "", theme, highlighter, format), timeout, theme, context.executionStarted && context.isPartial && state.endedAt === undefined, context.expanded);
     },
     renderResult(result: Result, options, theme: Theme, context: Context) {

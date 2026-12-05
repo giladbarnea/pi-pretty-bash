@@ -7,11 +7,14 @@ initTheme("dark", false);
 const native = createBashToolDefinition(process.cwd());
 const events = createEventBus();
 let formatterCalls = 0;
-events.on("pi-pretty-bash:javascript-formatter", request => { request.format = source => { formatterCalls++; return source; }; });
+events.on("pi-pretty-bash:javascript-formatter", request => {
+  request.format = source => { formatterCalls++; return source; };
+  request.createPreviewWindow = () => ({ sync() {}, add() {}, includes: () => true });
+});
 let resolver;
 const handlers = new Map();
 await prettyBash({ registerToolRenderer: registered => { resolver = registered; }, on: (event, handler) => { handlers.set(event, handler); }, events });
-handlers.get("session_start")();
+handlers.get("session_start")({ type: "session_start" }, { sessionManager: { buildContextEntries: () => [] } });
 const definition = { ...native, ...resolver("bash", () => native) };
 const command = process.argv[2];
 const component = new ToolExecutionComponent("bash", "stream", { command: "" }, { showImages: false }, definition, { requestRender() {} }, process.cwd());
