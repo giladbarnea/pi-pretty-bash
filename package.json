@@ -33,7 +33,7 @@
     "screenshots/1.png"
   ],
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.* || 1.6.*",
+    "@earendil-works/pi-coding-agent": "1.7.* || 1.8.*",
     "@earendil-works/pi-tui": "*"
   },
   "publishConfig": {
@@ -45,7 +45,7 @@
     ]
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.*"
+    "@earendil-works/pi-coding-agent": "1.8.0"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"
