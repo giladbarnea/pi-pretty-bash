@@ -1,5 +1,5 @@
 // A long Pi session's Bash calls, rendered through Pi's ToolExecutionComponent exactly as the interactive transcript does.
-import { createBashToolDefinition, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, createEventBus, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import prettyBash from "../index.ts";
 
 const python = Array.from({ length: 40 }, (_, index) => `    total += values[${index}] * ${index}  # weight ${index}`).join("\n");
@@ -21,19 +21,27 @@ export function sessionCommands(count) {
   return Array.from({ length: count }, (_, index) => shapes[index % shapes.length](index));
 }
 
-/** Mount finished Bash calls with their results, as a resumed session shows them. */
-export async function mountSession(commands, { width = 120, expanded = false, themeName = "dark" } = {}) {
+/** Mount finished Bash calls with their results, as a resumed session shows them.
+ * `rebuilt` draws them as Pi's chat rebuild does: no execution start or completed arguments before the result.
+ * `formatJavascript` stands in for the formatter Pretty Codemode offers. */
+export async function mountSession(commands, { width = 120, expanded = false, themeName = "dark", rebuilt = false, formatJavascript } = {}) {
   initTheme(themeName, false);
   const native = createBashToolDefinition(process.cwd());
+  const events = createEventBus();
+  if (formatJavascript) events.on("pi-pretty-bash:javascript-formatter", request => { request.format = formatJavascript; });
+  const handlers = new Map();
   let resolver;
-  await prettyBash({ registerToolRenderer: registered => { resolver = registered; }, on() {} });
+  await prettyBash({ registerToolRenderer: registered => { resolver = registered; }, on: (event, handler) => { handlers.set(event, handler); }, events });
+  handlers.get("session_start")();
   const definition = { ...native, ...resolver("bash", () => native) };
   const ui = { requestRender() {} };
   const components = commands.map((command, index) => {
     const component = new ToolExecutionComponent("bash", `call-${index}`, { command }, { showImages: false }, definition, ui, process.cwd());
     component.setExpanded(expanded);
-    component.markExecutionStarted();
-    component.setArgsComplete();
+    if (!rebuilt) {
+      component.markExecutionStarted();
+      component.setArgsComplete();
+    }
     component.updateResult({ content: [{ type: "text", text: `ok ${index}\n` }], isError: false, durationMs: 1200 }, false);
     return component;
   });

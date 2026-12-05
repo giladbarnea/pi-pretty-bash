@@ -29,6 +29,16 @@ test("redrawing a long session does not re-format or re-highlight its past Bash 
   assert.ok(redraw.formats + redraw.parses + redraw.queries <= 5, `A redraw of ${PAST_CALLS} past calls must not repeat their formatting or highlighting: ${JSON.stringify(redraw)}`);
 });
 
+test("rebuilding saved calls with Codemode's formatter prepares each call once, plus once per JavaScript heredoc", async () => {
+  const commands = sessionCommands(PAST_CALLS);
+  const javascriptCalls = commands.filter(command => command.startsWith("node <<'JS'")).length;
+  takeWork();
+  // Pi draws a saved call before setting its result; only a call with a JavaScript body may need a second preparation.
+  await mountSession(commands, { rebuilt: true, formatJavascript: source => source.replace("const table = {", "const table = {\n") });
+  const { formats } = takeWork();
+  assert.ok(formats <= PAST_CALLS + javascriptCalls, `${PAST_CALLS} saved calls with ${javascriptCalls} JavaScript heredocs were prepared ${formats} times`);
+});
+
 test("redrawn past calls match a fresh render, and a theme change recolors them", async () => {
   const session = await mountSession(sessionCommands(14));
   session.frame();

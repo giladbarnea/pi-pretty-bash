@@ -34,7 +34,7 @@ const JAVASCRIPT_FORMATTER_CHANNEL = "pi-pretty-bash:javascript-formatter";
 type BashArguments = { command?: string; timeout?: number };
 type FormatJavascript = (source: string) => string;
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
-type PreparedCommand = { input: string; colors: string; highlighter: BashHighlighter; formatJavascript?: FormatJavascript; command: string; sourceLines: string[]; highlighted: string[]; firstLineColored: string };
+type PreparedCommand = { input: string; colors: string; highlighter: BashHighlighter; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; firstLineColored: string };
 type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript };
 type Context = Omit<Parameters<NonNullable<ToolRenderers["renderCall"]>>[2], "state"> & { state: RenderState };
 type ParsedOutput = { body: string; status: string };
@@ -126,13 +126,16 @@ function cachedJavascriptFormat(format: FormatJavascript): FormatJavascript {
  */
 function preparedCommand(state: RenderState, input: string, theme: Theme, highlighter: BashHighlighter, formatJavascript: FormatJavascript | undefined): PreparedCommand {
   const colors = COMMAND_COLORS.map(color => theme.fg(color, "")).join("") + highlightCode(GRAMMAR_PROBE, "diff").join("\n");
-  if (state.command?.input === input && state.command.colors === colors && state.command.highlighter === highlighter && state.command.formatJavascript === formatJavascript) return state.command;
+  // A formatter change matters only to a command whose highlighting offered a JavaScript body; Pi draws every saved call without it first.
+  if (state.command?.input === input && state.command.colors === colors && state.command.highlighter === highlighter && (state.command.formatJavascript === formatJavascript || !state.command.offered)) return state.command;
+  let offered = false;
   let reshaped = false;
-  const reshape = formatJavascript && ((body: string): string => {
-    const display = formatJavascript(body);
+  const reshape = (body: string): string => {
+    offered = true;
+    const display = formatJavascript ? formatJavascript(body) : body;
     reshaped ||= display !== body;
     return display;
-  });
+  };
   // The highlighter sees tabs, because only leading tabs may precede a <<- terminator;
   // the size cutoff still measures the displayed text.
   const source = sanitizedText(formatCommand(input));
@@ -143,7 +146,7 @@ function preparedCommand(state: RenderState, input: string, theme: Theme, highli
   const sourceLines = command.split("\n");
   const highlighted = highlightedText.split("\n");
   const firstLineColored = highlighter.highlight(sourceLines[0].trim() || "…", theme);
-  state.command = { input, colors, highlighter, formatJavascript, command, sourceLines, highlighted, firstLineColored };
+  state.command = { input, colors, highlighter, formatJavascript, offered, command, sourceLines, highlighted, firstLineColored };
   return state.command;
 }
 
