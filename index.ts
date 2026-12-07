@@ -20,7 +20,7 @@ formatter.setConfig({}, { dialect: "bash", useTabs: false, indentWidth: 2, binar
 const JSON_HIGHLIGHT_MAX_BYTES = 200 * 1024;
 const PREVIEW_ROWS = 10;
 const RESET = "\x1b[0m";
-// Every theme color a formatted, highlighted command can contain, including Pi's highlightCode for heredoc bodies.
+// Every theme color a formatted, highlighted command can contain, including Pi's highlightCode for heredoc bodies and JSON output.
 const COMMAND_COLORS = [
   "syntaxFunction", "syntaxKeyword", "syntaxType", "syntaxString", "syntaxVariable", "syntaxOperator",
   "syntaxComment", "syntaxNumber", "syntaxPunctuation", "text", "muted", "mdCodeBlock", "toolDiffAdded", "toolDiffRemoved",
@@ -41,7 +41,7 @@ type FormatterRequest = { format?: FormatJavascript; createPreviewWindow?: () =>
 type SavedEntry = { type: string; message?: { role?: string; content?: unknown } };
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
 type PreparedCommand = { input: string; colors: string; highlighter: BashHighlighter; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; firstLineColored: string };
-type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript };
+type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript; jsonLines?: { body: string; colors: string; styled?: string } };
 type Context = Omit<Parameters<NonNullable<ToolRenderers["renderCall"]>>[2], "state"> & { state: RenderState };
 type ParsedOutput = { body: string; status: string };
 
@@ -136,11 +136,18 @@ function cachedJavascriptFormat(format: FormatJavascript): FormatJavascript {
   };
 }
 
+/** Fingerprint the theme colors highlighted text can contain, since renderers cannot tell a theme change from any other redraw.
+ * @example themeColors(theme) === themeColors(theme) // true
+ */
+function themeColors(theme: Theme): string {
+  return COMMAND_COLORS.map(color => theme.fg(color, "")).join("");
+}
+
 /** Format and highlight a command once per input, theme colors, grammar set, highlighter and JavaScript formatter; Pi redraws past calls on every transcript-wide invalidation.
  * @example preparedCommand(state, "echo hi", theme, highlighter, undefined).firstLineColored // A syntax-colored "echo hi".
  */
 function preparedCommand(state: RenderState, input: string, theme: Theme, highlighter: BashHighlighter, formatJavascript: FormatJavascript | undefined): PreparedCommand {
-  const colors = COMMAND_COLORS.map(color => theme.fg(color, "")).join("") + highlightCode(GRAMMAR_PROBE, "diff").join("\n");
+  const colors = themeColors(theme) + highlightCode(GRAMMAR_PROBE, "diff").join("\n");
   // A formatter change matters only to a command whose highlighting offered a JavaScript body; Pi draws every saved call without it first.
   if (state.command?.input === input && state.command.colors === colors && state.command.highlighter === highlighter && (state.command.formatJavascript === formatJavascript || !state.command.offered)) return state.command;
   let offered = false;
@@ -246,6 +253,33 @@ function isJson(output: string): boolean {
   }
 }
 
+/** Recognize JSON Lines: every non-empty line, as written, is one JSON object or array.
+ * @example isJsonLines('{"id":1}\n\n[2]') // true
+ * @example isJsonLines('1\n2') // false
+ */
+function isJsonLines(output: string): boolean {
+  const lines = output.split("\n").filter(line => line.trim());
+  return lines.length > 0 && lines.every(line => {
+    try {
+      const value: unknown = JSON.parse(line);
+      return typeof value === "object" && value !== null;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Color each line of a JSON Lines body on its own, as written, once per body and theme colors; undefined for any other body.
+ * Pi draws every past result again on each transcript-wide invalidation.
+ * @example styledJsonLines({}, '{"id":1}\n{"id":2}', colors) // Two JSON-colored lines.
+ */
+function styledJsonLines(state: RenderState, body: string, colors: string): string | undefined {
+  if (state.jsonLines?.body !== body || state.jsonLines.colors !== colors) {
+    state.jsonLines = { body, colors, styled: isJsonLines(body) ? body.split("\n").map(line => highlightCode(line, "json").join("\n")).join("\n") : undefined };
+  }
+  return state.jsonLines.styled;
+}
+
 export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
   const highlighter = await createBashHighlighter(highlightCode);
   const active = new Set<RenderState>();
@@ -308,8 +342,10 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
         ...(count ? [theme.fg("muted", countLabel)] : []),
         ...(truncation?.truncated ? [`${theme.fg("warning", "truncated")} ${theme.fg("dim", `${kilobytes(truncation.outputBytes)} / ${kilobytes(truncation.totalBytes)}`)}`] : []),
       ].join(theme.fg("dim", " · "));
-      const highlighted = !options.isPartial && !truncation?.truncated && output.length <= JSON_HIGHLIGHT_MAX_BYTES && Buffer.byteLength(output, "utf8") <= JSON_HIGHLIGHT_MAX_BYTES && isJson(parsed.body);
-      const styled = highlighted ? highlightCode(parsed.body, "json").join("\n") : parsed.body.split("\n").map(line => theme.fg("toolOutput", line)).join("\n");
+      const highlightable = !options.isPartial && !truncation?.truncated && output.length <= JSON_HIGHLIGHT_MAX_BYTES && Buffer.byteLength(output, "utf8") <= JSON_HIGHLIGHT_MAX_BYTES;
+      const highlighted = highlightable && isJson(parsed.body);
+      const jsonLines = highlightable && !highlighted ? styledJsonLines(context.state, parsed.body, themeColors(theme)) : undefined;
+      const styled = highlighted ? highlightCode(parsed.body, "json").join("\n") : jsonLines ?? parsed.body.split("\n").map(line => theme.fg("toolOutput", line)).join("\n");
       return new BashDisplay(width => {
         if (!parsed.body.trim()) return ["", `${caption}${theme.fg("dim", " · ")}${theme.fg("muted", options.isPartial ? "waiting for output" : "no output")}`];
         const innerWidth = Math.max(1, width - 4);

@@ -384,6 +384,102 @@ test("the 200 KiB JSON boundary retains syntax colors", () => {
   assert.ok(colorCount(row) >= 3, "JSON exactly at 200 KiB must still get syntax colors");
 });
 
+/** The output box's rows, colors stripped, after asserting each shows exactly its output line followed only by padding. */
+function assertVisibleLines(lines, output) {
+  const plain = lines.map(stripVTControlCharacters);
+  const top = plain.findIndex(line => line.trimStart().startsWith("┌─"));
+  const bottom = plain.findIndex((line, index) => index > top && line.trimStart().startsWith("└"));
+  const rows = lines.slice(top + 1, bottom);
+  const expected = output.split("\n");
+  assert.equal(rows.length, expected.length, "Every output line must be one row: no lines joined or split");
+  rows.forEach((row, index) => {
+    const shown = /^\s*│ (.*) │$/.exec(stripVTControlCharacters(row))[1];
+    assert.ok(shown.startsWith(expected[index]) && !shown.slice(expected[index].length).trim(), `Row ${index} must show its line byte for byte: ${JSON.stringify(shown)} vs ${JSON.stringify(expected[index])}`);
+  });
+  return rows;
+}
+
+const JSON_LINES = {
+  "gh api --jq": '{"number":12,"title":"Fix <JSON> & \\"lines\\" \\u00e9","state":"open"}\n{"number":13,"title":"Keep  spacing","draft":false}',
+  "jq -c": '{"name":"a","tags":["x","y"]}\n[1, 2,  3]\n  {"nested":{"ok":true,"none":null,"n":-0.5e3}}',
+  "--format json logs with blank lines": '{"level":"info","msg":"start"}\n\n{"level":"warn","ms":1200}\n   \n{"level":"info","msg":"done"}',
+};
+
+for (const [name, output] of Object.entries(JSON_LINES)) {
+  test(`JSON Lines color each line as written: ${name}`, () => {
+    const { lines, result } = render("jsonl", output, { expanded: true, width: 120 });
+    assert.equal(result.content[0].text, output, "Display must not change the result sent to the model");
+    const rows = assertVisibleLines(lines, output);
+    output.split("\n").forEach((line, index) => {
+      if (!line.trim()) return;
+      assert.ok(rows[index].includes(highlightCode(line, "json")[0]), `Line ${index} must carry its own JSON colors: ${JSON.stringify(rows[index])}`);
+      assert.ok(!rows[index].includes(drawingTheme.fg("toolOutput", line)), `Line ${index} must not be plain output`);
+    });
+  });
+}
+
+const SEQ_10 = Array.from({ length: 10 }, (_, index) => String(index + 1)).join("\n");
+for (const [name, output, options] of [
+  ["one non-JSON line", '{"id":1}\nnot json\n{"id":2}'],
+  ["seq 10", SEQ_10],
+  ["a list of strings", '"alpha"\n"beta"\n"gamma"'],
+  ["a column of booleans", "true\nfalse\nnull"],
+  ["a running result", JSON_LINES["jq -c"], { partial: true }],
+  ["a truncated result", JSON_LINES["jq -c"], { details: { truncation: { truncated: true, outputLines: 3, totalLines: 3, outputBytes: 81, totalBytes: 81 } } }],
+]) {
+  test(`output that is not finished JSON Lines stays plain: ${name}`, () => {
+    const { lines, result } = render("inspect", output, { expanded: true, width: 120, ...options });
+    assert.equal(result.content[0].text, output);
+    const rows = assertVisibleLines(lines, output);
+    output.split("\n").forEach((line, index) => assert.ok(rows[index].includes(drawingTheme.fg("toolOutput", line)), `Line ${index} must stay plain output: ${JSON.stringify(rows[index])}`));
+  });
+}
+
+test("one whole JSON value keeps its whole-value colors", () => {
+  const output = '{"a": 1,\n "b": [true, null]}';
+  const { lines } = render("jq . small.json", output, { expanded: true, width: 120 });
+  const rows = assertVisibleLines(lines, output);
+  highlightCode(output, "json").forEach((line, index) => assert.ok(rows[index].includes(line), `Row ${index} must keep the whole value's colors`));
+});
+
+test("JSON Lines color only within the 200 KiB budget", () => {
+  const last = '{"last":true}';
+  const sized = bytes => `{"pad":"${"x".repeat(bytes - '{"pad":""}\n'.length - last.length)}"}\n${last}`;
+  assert.equal(Buffer.byteLength(sized(200 * 1024)), 200 * 1024);
+  const row = output => render("jsonl", output).lines.find(line => stripVTControlCharacters(line).includes(last));
+  assert.ok(row(sized(200 * 1024)).includes(highlightCode(last, "json")[0]), "JSON Lines exactly at 200 KiB must still get colors");
+  assert.ok(row(sized(200 * 1024 + 1)).includes(drawingTheme.fg("toolOutput", last)), "JSON Lines one byte over 200 KiB must stay plain");
+});
+
+test("redrawing a JSON Lines result does not parse its lines again", () => {
+  const output = Array.from({ length: 50 }, (_, index) => JSON.stringify({ index })).join("\n");
+  const { component } = render("jsonl", output);
+  const parse = JSON.parse;
+  let parses = 0;
+  JSON.parse = (...args) => { parses++; return parse(...args); };
+  try {
+    component.invalidate();
+    component.render(80);
+  } finally {
+    JSON.parse = parse;
+  }
+  assert.ok(parses <= 1, `A redraw may repeat only the whole-JSON check, not one parse per line: ${parses} parses`);
+});
+
+test("a theme change recolors a redrawn JSON Lines result", () => {
+  const output = JSON_LINES["jq -c"];
+  const { component, lines: dark } = render("jsonl", output, { expanded: true });
+  try {
+    initTheme("light", false);
+    component.invalidate();
+    const redrawn = component.render(80);
+    assert.notDeepEqual(redrawn, dark, "The fixture's themes must draw differently");
+    assert.deepEqual(redrawn, render("jsonl", output, { expanded: true }).lines, "After a theme change, a redraw must match a fresh render");
+  } finally {
+    initTheme("dark", false);
+  }
+});
+
 test("live timers stop at completion and interruption", (context) => {
   context.mock.timers.enable({ apis: ["setInterval", "Date"] });
   let redraws = 0;
