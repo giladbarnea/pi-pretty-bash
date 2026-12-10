@@ -74,6 +74,7 @@ Quote a heredoc delimiter to declare its language, like a Markdown fence.
 ### Works well with
 
 - [`@giladbarnea/pi-pretty-codemode`](https://github.com/giladbarnea/pi-pretty-codemode): draws Bash calls nested in Code Mode with this highlighter, and lends its JavaScript formatter to `'JS'` heredocs here.
+- [`@giladbarnea/side`](https://github.com/giladbarnea/pi-side-chat): a live side chat's Bash rows draw with this renderer.
 
 ---
 
