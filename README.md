@@ -1,21 +1,22 @@
----
-last_updated: 2026-12-05T15-50
----
-
 <div align="center">
 
-# pi-pretty-bash
+# Pretty Bash
 
-> **Bash tool calls should look like Bash.**
+> **Bash should be beautiful.**
 
-[![pi extension](https://img.shields.io/badge/pi-extension-blueviolet)](https://github.com/earendil-works/pi)
-[![npm version](https://img.shields.io/npm/v/%40giladbarnea%2Fpi-pretty-bash?logo=npm)](https://www.npmjs.com/package/@giladbarnea/pi-pretty-bash)
-[![license](https://img.shields.io/github/license/giladbarnea/pi-pretty-bash)](LICENSE)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-pretty-bash.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-pretty-bash)
+[![CI tests](https://shieldcn.dev/github/ci/giladbarnea/pi-pretty-bash.svg?workflow=test.yml&branch=main&variant=secondary)](https://github.com/giladbarnea/pi-pretty-bash/actions/workflows/test.yml)
+[![Pi 1.7 and 1.8](https://shieldcn.dev/badge/Pi-1.7_%7C_1.8.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![tree-sitter bash](https://shieldcn.dev/badge/tree_sitter-bash.svg?variant=secondary)](https://github.com/tree-sitter/tree-sitter-bash)
+[![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
+[![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-pretty-bash.svg?variant=secondary)](https://github.com/giladbarnea/pi-pretty-bash/blob/main/LICENSE)
 
-`pi-pretty-bash` gives Bash commands and results a compact boxed display with theme-aware syntax colors.
+A drop-in Bash renderer for Pi with rich syntax highlighting, formatting, and crisp result boxes.
 
 </div>
+
+---
 
 ## Install
 
@@ -23,26 +24,66 @@ last_updated: 2026-12-05T15-50
 pi install npm:@giladbarnea/pi-pretty-bash
 ```
 
-Alternatively, install from Git with `pi install git:github.com/giladbarnea/pi-pretty-bash`, or use `pi install /path/to/pi-pretty-bash` for development. Enable only one copy, then start a new Pi session or run `/reload`.
+Pi 1.7 & 1.8 · bundled WASM, no system binaries · zero config.
 
-## Rich Bash layout without replacing the Bash tool
+---
 
-Dense Bash gets readable spacing and indentation from [shfmt](https://github.com/mvdan/sh), bundled through dprint with no system binary needed. Only the display is formatted. Execution and model context keep the original command. Unparseable input stays as written.
+## Cramped one-liners become readable Bash
 
-Short commands get syntax colors in the header. Multiline formatted commands get numbered boxes, and long commands wrap without losing their end. Boxes paint no background, so the terminal background shows through. Result boxes show status, elapsed time and line counts. Pi's tool expansion toggle governs both boxes. Collapsed, a command box over ten rows shows its first and last five, and results show ten visual tail rows; expansion shows the complete command and returned text.
+Agents cram chains, subshells and loops onto one dense line. Pretty Bash lays them out on screen without touching what runs.
 
-Commands are parsed with [tree-sitter-bash](https://github.com/tree-sitter/tree-sitter-bash) and colored with Pi theme colors: command names, subcommands, flags, strings, variables, operators and redirections each get their own color. A quoted heredoc delimiter names its body's language, like a Markdown fence: `'PY'`, `'JS'`, `'TS'`, `'JSON'`, `'DIFF'`, `'RUBY'` and a few aliases get that language's colors from Pi's own highlighter, even while the command is still streaming. With [Pretty Codemode](https://github.com/giladbarnea/pi-pretty-codemode) enabled, a closed JavaScript body is also laid out by its formatter once the call has fully arrived. Other delimiters such as `'EOF'` keep string colors. Commands over 16 KiB, or too expensive to parse, stay complete in plain text; heredoc bodies beyond 4 KiB per command keep string colors.
+- **Formatted for display only:** bundled `shfmt` indents the command you see. Bash and the model get the exact original bytes; half-typed or invalid Bash stays as written.
+- **Real Bash grammar:** `tree-sitter-bash` gives commands (also after launchers such as `sudo` or `env`), subcommands (`git fetch`), flags, strings, variables and redirections their own theme colors.
+- **Long blocks fold:** a collapsed command over ten rows keeps its first and last five; `Ctrl+O` expands the command and its result together.
 
-Complete valid JSON up to 200 KiB gets Pi's JSON colors without reformatting. So does JSON Lines output, where every non-empty line is a JSON object or array, such as `jq -c`: each line is colored as written. Larger JSON, partial output and unrecognized formats stay plain. Rendering never cuts or changes the result sent to the model. Failure captions use Pi's error flag, not text that merely resembles an exit-status message.
+---
 
-Source-provided terminal formatting and control characters are removed before display. The renderer then applies its own colors; tool results and programmatic data remain unchanged.
+## Heredocs in their own language
 
-The extension uses `registerToolRenderer()` without replacing Bash parameters or execution. Timers stop when calls finish, the agent run ends or the session shuts down.
+Quote a heredoc delimiter to declare its language, like a Markdown fence.
 
-## Compatibility
+- **Labels:** `'PY'`, `'JS'`, `'TS'`, `'JSON'`, `'DIFF'`, `'RUBY'` and a few aliases get that language's colors from Pi's own highlighter. `'EOF'` stays a Bash string.
+- **Live while streaming:** the body takes its colors before the closing delimiter arrives.
+- **JavaScript laid out too:** with [Pretty Codemode](https://github.com/giladbarnea/pi-pretty-codemode) loaded, a closed `'JS'` body is formatted once the call has fully arrived.
 
-`pi-pretty-bash` supports Pi `1.7.*` and `1.8.*`. Other extensions can own the Bash tool and add parameters without changing this rendering. If another extension also draws Bash, load pretty-bash first to select this display. Broader terminal-layout extensions may still style the surrounding tool block.
+---
 
-## License
+## Mobile friendly, zero redraw tax
 
-[MIT](LICENSE)
+- **Fits a phone or a tmux split:** the header sheds details step by step, and long commands wrap without losing their end, even with wide Unicode and emoji.
+- **Transparent boxes:** no background paint, so your terminal shows through, and a theme switch recolors past calls.
+- **Zero redraw tax:** each command is formatted and highlighted once. Scrolling a long session never parses past calls again.
+
+---
+
+## Results at a glance
+
+- **Honest status:** a live timer, then `✓`, or `✗ exit 1`, `✗ timeout` or `✗ aborted`, taken from Pi's error flag, never from text that merely looks like one.
+- **Colored JSON:** complete JSON up to 200 KiB, and JSON Lines such as `jq -c` output, get Pi's JSON colors, as written.
+- **No wasted rows:** empty output is one line (`✓ · 0.2s · no output`); long output shows its last ten rows; truncated output shows returned and total size, and the full-output path.
+
+---
+
+## Under the hood
+
+- **Renderer only:** registers with `registerToolRenderer()`. Bash's parameters, execution and the result sent to the model are untouched.
+- **Terminal-safe:** escape codes and control characters from commands and output are stripped before Pretty Bash applies its own colors.
+- **Cutoffs:** commands over 16 KiB render complete in plain text; heredoc bodies past 4 KiB per command keep Bash string colors.
+- **Compatibility:** other extensions can own the Bash tool and add parameters. If another extension also draws Bash, load Pretty Bash first.
+
+### Works well with
+
+- [`@giladbarnea/pi-pretty-codemode`](https://github.com/giladbarnea/pi-pretty-codemode): draws Bash calls nested in Code Mode with this highlighter, and lends its JavaScript formatter to `'JS'` heredocs here.
+
+---
+
+## Development
+
+```sh
+npm ci
+npm test
+```
+
+To try a checkout: `pi install .`, then `/reload`. Keep only one copy enabled.
+
+Bundled grammar licenses: [THIRD_PARTY_NOTICES.md](https://github.com/giladbarnea/pi-pretty-bash/blob/main/THIRD_PARTY_NOTICES.md).
