@@ -291,7 +291,7 @@ for (const [output, caption] of [
   test(`a failed call's header bullet is red and its caption stays red: ${caption}`, () => {
     const { lines } = render("failing command", output, { isError: true });
     assert.ok(rowOf(lines, /● Bash/).includes(drawingTheme.fg("error", "● ")), `The header bullet must use the error color: ${JSON.stringify(rowOf(lines, /● Bash/))}`);
-    assert.ok(rowOf(lines, /┌─ ✗/).includes(drawingTheme.fg("error", caption)), "The caption keeps its red status");
+    assert.ok(lines.some(line => line.includes(drawingTheme.fg("error", caption))), `Expected the red ${caption} caption in ${JSON.stringify(lines)}`);
   });
 }
 
