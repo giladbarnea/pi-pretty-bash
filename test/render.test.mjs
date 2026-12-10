@@ -282,6 +282,38 @@ for (const [footer, caption] of [
   });
 }
 
+for (const [output, caption] of [
+  ["Command exited with code 7", "✗ exit 7"],
+  ["Command aborted", "✗ aborted"],
+  ["Command timed out after 3 seconds", "✗ timeout 3s"],
+  ["Operation aborted", "✗ failed"],
+]) {
+  test(`a failed call's header bullet is red and its caption stays red: ${caption}`, () => {
+    const { lines } = render("failing command", output, { isError: true });
+    assert.ok(rowOf(lines, /● Bash/).includes(drawingTheme.fg("error", "● ")), `The header bullet must use the error color: ${JSON.stringify(rowOf(lines, /● Bash/))}`);
+    assert.ok(rowOf(lines, /┌─ ✗/).includes(drawingTheme.fg("error", caption)), "The caption keeps its red status");
+  });
+}
+
+test("a successful call's header bullet stays the accent color, even when its output reads like a failure", () => {
+  for (const output of ["ok", "Command exited with code 99"]) {
+    const { lines } = render("echo status", output);
+    assert.ok(rowOf(lines, /● Bash/).includes(drawingTheme.fg("accent", "● ")), `The header bullet must use the accent color: ${JSON.stringify(rowOf(lines, /● Bash/))}`);
+    assert.ok(rowOf(lines, /┌─ ✓/).includes(drawingTheme.fg("success", "✓")), "The caption keeps its green status");
+  }
+});
+
+test("a running call's header bullet stays the warning color until its result arrives", () => {
+  const component = new ToolExecutionComponent("bash", "running", { command: "long command" }, { showImages: false }, definition, { requestRender() {} }, process.cwd());
+  component.markExecutionStarted();
+  component.updateResult({ content: [{ type: "text", text: "partial" }], details: undefined, isError: false }, true);
+  const lines = component.render(80);
+  assert.ok(rowOf(lines, /● Bash/).includes(drawingTheme.fg("warning", "● ")), `A running bullet must use the warning color: ${JSON.stringify(rowOf(lines, /● Bash/))}`);
+  assert.ok(rowOf(lines, /┌─ running/).includes(drawingTheme.fg("warning", "running")), "The running caption is unchanged");
+  component.updateResult({ content: [{ type: "text", text: "Command exited with code 1" }], details: undefined, isError: true });
+  assert.ok(rowOf(component.render(80), /● Bash/).includes(drawingTheme.fg("error", "● ")), "The bullet turns red once the failed result arrives");
+});
+
 test("truncated results retain the complete-output path and accurate summary", () => {
   const details = { fullOutputPath: "/tmp/complete-output.txt", truncation: { truncated: true, outputLines: 1, totalLines: 500 } };
   const { plain } = render("large command", "kept\n\n[Showing lines 500-500 of 500. Full output: /tmp/complete-output.txt]", { details });

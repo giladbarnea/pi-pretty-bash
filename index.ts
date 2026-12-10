@@ -173,10 +173,10 @@ function preparedCommand(state: RenderState, input: string, theme: Theme, highli
 }
 
 /** Draw the command, using a numbered box for multiline formatted input; collapsed boxes hide their middle rows.
- * @example commandRows(preparedCommand(state, "echo hi", theme, highlighter, undefined), undefined, theme, false, false).render(80) // A syntax-colored Bash header.
+ * @example commandRows(preparedCommand(state, "echo hi", theme, highlighter, undefined), undefined, theme, "accent", false).render(80) // A syntax-colored Bash header.
  */
-function commandRows({ command, sourceLines, highlighted, firstLineColored }: PreparedCommand, timeout: number | undefined, theme: Theme, pending: boolean, expanded: boolean): Component {
-  const prefix = `${theme.fg(pending ? "warning" : "accent", "● ")}${theme.bold("Bash ")}`;
+function commandRows({ command, sourceLines, highlighted, firstLineColored }: PreparedCommand, timeout: number | undefined, theme: Theme, bullet: "warning" | "error" | "accent", expanded: boolean): Component {
+  const prefix = `${theme.fg(bullet, "● ")}${theme.bold("Bash ")}`;
   const facts = commandFacts(command, timeout);
   const suffix = facts.length ? theme.fg("dim", ` · ${facts.join(" · ")}`) : "";
   const candidates = [
@@ -324,7 +324,9 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
       const format = javascript && (context.argsComplete || (!context.isPartial && javascript.savedCalls.includes(context.toolCallId, state, context.invalidate)))
         ? (state.formatJavascript ??= cachedJavascriptFormat(javascript.format))
         : undefined;
-      return commandRows(preparedCommand(state, command ?? "", theme, highlighter, format), timeout, theme, context.executionStarted && context.isPartial && state.endedAt === undefined, context.expanded);
+      // The bullet turns red exactly when the result caption does: a final result Pi marks as an error.
+      const bullet = context.executionStarted && context.isPartial && state.endedAt === undefined ? "warning" : !context.isPartial && context.isError ? "error" : "accent";
+      return commandRows(preparedCommand(state, command ?? "", theme, highlighter, format), timeout, theme, bullet, context.expanded);
     },
     renderResult(result: Result, options, theme: Theme, context: Context) {
       const output = result.content.filter(part => part.type === "text").map(part => part.text).join("\n");
