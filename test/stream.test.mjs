@@ -21,14 +21,16 @@ test("a long heredoc streamed piece by piece renders every piece within budget",
   assert.ok(maxMs < BUDGET_MS, `slowest render took ${maxMs.toFixed(0)} ms`);
 });
 
-test("the 1.0.15 freeze shape streams to completion beside Codemode's formatter and is never formatted", () => {
-  const child = runFixture("test/fixtures/stream-render.mjs", LEGACY);
-  assert.equal(child.signal, null, `streaming render did not finish within ${CHILD_TIMEOUT_MS} ms`);
-  const { renders, maxMs, streamedFormatterCalls, formatterCalls } = JSON.parse(child.stdout);
-  assert.equal(renders, LEGACY.length);
-  assert.ok(maxMs < BUDGET_MS, `slowest render took ${maxMs.toFixed(0)} ms`);
-  assert.deepEqual({ streamedFormatterCalls, formatterCalls }, { streamedFormatterCalls: 0, formatterCalls: 0 }, "No JavaScript body, so no formatter call");
-});
+for (const [markers, source] of [["unquoted", LEGACY], ["quoted, so the second body takes Python's colors from its command", LEGACY.replaceAll("<<EOF", "<<'EOF'")]]) {
+  test(`the 1.0.15 freeze shape streams to completion beside Codemode's formatter and is never formatted (${markers})`, () => {
+    const child = runFixture("test/fixtures/stream-render.mjs", source);
+    assert.equal(child.signal, null, `streaming render did not finish within ${CHILD_TIMEOUT_MS} ms`);
+    const { renders, maxMs, streamedFormatterCalls, formatterCalls } = JSON.parse(child.stdout);
+    assert.equal(renders, source.length);
+    assert.ok(maxMs < BUDGET_MS, `slowest render took ${maxMs.toFixed(0)} ms`);
+    assert.deepEqual({ streamedFormatterCalls, formatterCalls }, { streamedFormatterCalls: 0, formatterCalls: 0 }, "No JavaScript body, so no formatter call");
+  });
+}
 
 test("a 45-character heredoc prefix finishes highlighting", () => {
   const child = runFixture("test/fixtures/highlight-prefix.mjs", STREAMED_HEREDOC.slice(0, 45));

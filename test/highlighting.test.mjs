@@ -59,7 +59,7 @@ test("disposed highlighters return plain source and tolerate repeated disposal",
   assert.doesNotThrow(() => retiring.dispose(), "Repeated shutdown must not free resources twice");
 });
 
-test("a labelled body gets its language whenever its command gets colors", () => {
+test("a labelled body, or one its command runs, gets its language whenever its command gets colors", () => {
   const script = length => "import json\n" + "print(True)\n".repeat(Math.floor((length - 24) / 12)) + "#".padEnd((length - 24) % 12 + 11, "x") + "\n";
   // 5,196 characters is the command that reported this; 16,384 is the limit past which the whole command is plain.
   for (const [commandLength, header, tail] of [
@@ -67,6 +67,9 @@ test("a labelled body gets its language whenever its command gets colors", () =>
     [16_384, "python3 - <<'PY'\n", "PY"],
     [16_384, "cat <<'PY'\nimport os\nPY\ncat <<'PY'\n", "PY"],
     [16_384, "python3 - <<'PY'\n", ""],
+    [5196, "python3 - <<'EOF'\n", "EOF"],
+    [16_384, "uv run python3 - <<'EOF'\n", "EOF"],
+    [16_384, "python3 - <<'EOF'\n", ""],
   ]) {
     const body = script(commandLength - header.length - tail.length);
     const source = header + body + tail;
@@ -116,10 +119,69 @@ test("quoted language labels select the declared language, not the interpreter",
   }
 });
 
-test("unknown and unquoted heredocs retain Bash string colors", () => {
+// Every way a command names the program that reads its heredoc as a script.
+const SCRIPT_READERS = [
+  ["python3 - ", "python"], ["python3 ", "python"], ["python ", "python"], ["python3.14 -I - ", "python"], ["/usr/bin/python3 - ", "python"],
+  ["uv run python3 - ", "python"], ["uv run -p python3 --with x python3 - ", "python"], ["uv run --no-project --with=x python - ", "python"],
+  ["node ", "javascript"], ["node --input-type=module ", "javascript"], ["node --input-type=module - one two ", "javascript"],
+  ["MODE=test python3 - ", "python"], ["python3 - one 'two three' > out.txt ", "python"], ["python3 - 2>/dev/null ", "python"],
+  ["cd /tmp && python3 - ", "python"], ["cd /tmp; cat data | python3 - ", "python"], ["! python3 - ", "python"],
+  ["uv run \\\n  python3 - ", "python"],
+];
+
+test("a quoted marker that names no language takes the language of the program that reads the body as its script", () => {
+  const bodies = { python: "import json\nprint(True)\n", javascript: "const enabled = true;\n" };
+  for (const [command, language] of SCRIPT_READERS) {
+    for (const marker of ["'EOF'", '"END"']) {
+      const source = `${command}<<${marker}\n${bodies[language]}${marker.slice(1, -1)}\nprintf after`;
+      const result = highlighter.highlight(source, theme);
+      assert.ok(result.includes(highlightCode(bodies[language], language).join("\n")), `The body must get ${language} colors: ${JSON.stringify(source)}`);
+      assert.equal(stripVTControlCharacters(result), source);
+      assert.equal(result.split("\n").at(-1), highlighter.highlight("printf after", theme), "Following commands keep Bash colors");
+    }
+  }
+});
+
+test("a body that its command does not run as a script keeps Bash string colors", () => {
+  for (const command of [
+    "python3 script.py ", "python3 script.py - ", "python3 -c 'import sys' ", "python3 -m json.tool ", "node -e 'run()' ", "node script.mjs ",
+    "cat > script.py ", "tee script.py ", "cat ", "grep python3 ", "echo node ", "ssh host python3 - ", "python3-config ", "uv run script.py ", "uv pip install python3 ",
+    "uv run tool.py --language python ", "uv run pytest -k python ", "uv run grep python ", "uv run build.py --target node ",
+    "python3 - && cat ", "python3 script.py; cat ", "python3 - | sort ", "while read -r line; do python3; done ", '"$PYTHON" - ',
+  ]) {
+    for (const tail of ["", " > script.py", " | python3 -", " && python3 script.py"]) {
+      const source = `${command}<<'EOF'${tail}\nprint(True)\nEOF`;
+      const result = highlighter.highlight(source, theme);
+      assert.equal(result.split("\n")[1], theme.fg("syntaxString", "print(True)"), `Must stay a Bash string: ${JSON.stringify(source)}`);
+      assert.equal(stripVTControlCharacters(result), source);
+    }
+  }
+});
+
+test("a body colored by its command takes its colors at every streamed prefix, in any surrounding Bash", () => {
+  const body = "import os\nEOFS = {'EOF': True}\n  EOF\nprint('שלום 🚀')\n";
+  for (const [before, after] of [
+    ["python3 - <<'EOF'\n", "EOF\nprintf after"], ["cd /tmp && python3 - <<'EOF' 2>&1 | tail -3\n", "EOF\nprintf after"],
+    ["for id in 1 2; do\n  uv run python3 - \"$id\" <<'EOF'\n", "EOF\ndone"], ["output=$(cd /tmp && python3 - <<'EOF'\n", "EOF\n)"],
+    ["if true; then python3 - > out.txt <<'EOF'\n", "EOF\nfi"], ["cat <<'EOF' > notes\ntext\nEOF\npython3 - <<'EOF'\n", "EOF"],
+  ]) {
+    const source = before + body + after;
+    for (let length = 0; length <= source.length; length++) {
+      const prefix = source.slice(0, length);
+      const result = highlighter.highlight(prefix, theme);
+      assert.equal(stripVTControlCharacters(result), prefix, `Source changed: ${JSON.stringify(prefix)}`);
+      const present = prefix.slice(before.length, before.length + body.length);
+      // A last line that is exactly the marker is, so far, a valid terminator.
+      if (!present || (length <= before.length + body.length && /\nEOF$/.test(present))) continue;
+      assert.ok(result.includes(highlightCode(present, "python").join("\n")), `Python colors are missing: ${JSON.stringify(prefix)}`);
+    }
+  }
+});
+
+test("unquoted heredocs, and unknown markers no program explains, retain Bash string colors", () => {
   const body = "import json";
-  for (const delimiter of ["'EOF'", '"EOF"', "PY", "JSON"]) {
-    const source = `python3 - <<${delimiter}\n${body}\n${delimiter.replace(/['"]/g, "")}`;
+  for (const [command, delimiter] of [["cat", "'EOF'"], ["cat", '"EOF"'], ["python3 -", "EOF"], ["python3 -", "PY"], ["python3 -", "JSON"]]) {
+    const source = `${command} <<${delimiter}\n${body}\n${delimiter.replace(/['"]/g, "")}`;
     const result = highlighter.highlight(source, theme);
     assert.equal(result.split("\n")[1], theme.fg("syntaxString", body), `${delimiter} must not inject a language`);
     assert.equal(stripVTControlCharacters(result), source);
@@ -191,7 +253,7 @@ test("body lines that merely start with the label are body text, not terminators
 });
 
 test("a header-only title line keeps the Bash colors it has in the full command", () => {
-  for (const header of ["cat <<'PY'", "python3 - << 'PY'", "cat > f <<- 'PY'", "cat <<'PY' | head", "node <<'JS'  "]) {
+  for (const header of ["cat <<'PY'", "python3 - << 'PY'", "python3 - << 'EOF'", "cat > f <<- 'PY'", "cat <<'PY' | head", "node <<'JS'  "]) {
     const full = highlighter.highlight(`${header}\nprint(1)\n${header.match(/'(\w+)'/)[1]}`, theme);
     assert.equal(highlighter.highlight(header, theme), full.split("\n")[0], `The title line must not be highlighted as the body's language: ${JSON.stringify(header)}`);
   }
