@@ -7,7 +7,7 @@
 [![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-pretty-bash.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-pretty-bash)
 [![CI tests](https://shieldcn.dev/github/ci/giladbarnea/pi-pretty-bash.svg?workflow=test.yml&branch=main&variant=secondary)](https://github.com/giladbarnea/pi-pretty-bash/actions/workflows/test.yml)
-[![Pi 1.7 and 1.8](https://shieldcn.dev/badge/Pi-1.7_%7C_1.8.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![Pi 1.10 and 1.11](https://shieldcn.dev/badge/Pi-1.10_%7C_1.11.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![tree-sitter bash](https://shieldcn.dev/badge/tree_sitter-bash.svg?variant=secondary)](https://github.com/tree-sitter/tree-sitter-bash)
 [![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
 [![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-pretty-bash.svg?variant=secondary)](https://github.com/giladbarnea/pi-pretty-bash/blob/main/LICENSE)
@@ -24,7 +24,7 @@ A drop-in Bash renderer for Pi with rich syntax highlighting, formatting, and cr
 pi install npm:@giladbarnea/pi-pretty-bash
 ```
 
-Pi 1.7 & 1.8 · bundled WASM, no system binaries · zero config.
+Pi 1.10 & 1.11 · bundled WASM, no system binaries · zero config.
 
 ---
 
