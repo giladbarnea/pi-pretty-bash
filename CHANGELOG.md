@@ -4,8 +4,9 @@
 
 ## Unreleased
 
-- Long heredoc scripts now get their colors too. Before, a command's scripts past 4 KiB stayed one color.
-- With [Pretty Codemode](https://github.com/giladbarnea/pi-pretty-codemode), long `'JS'` ones are also formatted on screen. The command that runs doesn't change.
+- Heredocs marked `'EOF'` now get the colors of the program that runs them: Python or Node, also through `uv run`.
+- Long scripts get their colors too, both these and ones labelled `'PY'`, `'JS'` and so on: up to 16 KiB per command instead of 4 KiB.
+- With [Pretty Codemode](https://github.com/giladbarnea/pi-pretty-codemode), the JavaScript ones among them are also formatted on screen. The command that runs doesn't change.
 
 ## 1.0.22
 
