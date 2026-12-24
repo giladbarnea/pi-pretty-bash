@@ -28,6 +28,7 @@
     "assets/",
     "licenses/",
     "THIRD_PARTY_NOTICES.md",
+    "CHANGELOG.md",
     "README.md",
     "LICENSE",
     "screenshots/1.png"
@@ -48,7 +49,9 @@
     "@earendil-works/pi-coding-agent": "1.11.0"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "version": "perl -pi -e 's/^## Unreleased$/## $ENV{npm_new_version}/' CHANGELOG.md && npm run prepublishOnly && git add CHANGELOG.md",
+    "prepublishOnly": "! grep -n '^##[^#]' CHANGELOG.md | grep -vE ':## [0-9]+[.][0-9]+[.][0-9]+$'"
   },
   "dependencies": {
     "@dprint/formatter": "0.6.0",
