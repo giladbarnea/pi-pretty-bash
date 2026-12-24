@@ -40,8 +40,9 @@ type PreviewWindow = { sync(toolCallIds: Iterable<string>): void; add(toolCallId
 type FormatterRequest = { format?: FormatJavascript; createPreviewWindow?: () => PreviewWindow };
 type SavedEntry = { type: string; message?: { role?: string; content?: unknown } };
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
-type PreparedCommand = { input: string; colors: string; highlighter: BashHighlighter; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; firstLineColored: string };
-type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript; jsonLines?: { body: string; colors: string; styled?: string } };
+type PreparedCommand = { input: string; colors: string; highlighter: BashHighlighter; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; firstLineColored: string; wrapped?: Wrapped };
+type Wrapped = { text: string; width: number; rows: string[] };
+type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript; jsonLines?: { body: string; colors: string; styled?: string }; output?: Wrapped };
 type Context = Omit<Parameters<NonNullable<ToolRenderers["renderCall"]>>[2], "state"> & { state: RenderState };
 type ParsedOutput = { body: string; status: string };
 
@@ -61,7 +62,7 @@ class BashDisplay implements Component {
   render(width: number): string[] {
     if (this.lines && this.width === width) return this.lines;
     this.width = width;
-    this.lines = this.draw(Math.max(1, width - 1)).map(line => truncateToWidth(line, width));
+    this.lines = this.draw(Math.max(1, width - 1)).map(line => visibleWidth(line) <= width ? line : truncateToWidth(line, width));
     return this.lines;
   }
 }
@@ -147,7 +148,7 @@ function themeColors(theme: Theme): string {
  * @example preparedCommand(state, "echo hi", theme, highlighter, undefined).firstLineColored // A syntax-colored "echo hi".
  */
 function preparedCommand(state: RenderState, input: string, theme: Theme, highlighter: BashHighlighter, formatJavascript: FormatJavascript | undefined): PreparedCommand {
-  const colors = themeColors(theme) + highlightCode(GRAMMAR_PROBE, "diff").join("\n");
+  const colors = themeColors(theme) + (input.includes("<<") ? highlightCode(GRAMMAR_PROBE, "diff").join("\n") : "");
   // A formatter change matters only to a command whose highlighting offered a JavaScript body; Pi draws every saved call without it first.
   if (state.command?.input === input && state.command.colors === colors && state.command.highlighter === highlighter && (state.command.formatJavascript === formatJavascript || !state.command.offered)) return state.command;
   let offered = false;
@@ -167,15 +168,24 @@ function preparedCommand(state: RenderState, input: string, theme: Theme, highli
   const command = reshaped ? stripVTControlCharacters(highlightedText) : expanded;
   const sourceLines = command.split("\n");
   const highlighted = highlightedText.split("\n");
-  const firstLineColored = highlighter.highlight(sourceLines[0].trim() || "…", theme);
+  const title = sourceLines[0].trim() || "…";
+  const firstLineColored = title === command ? highlightedText : highlighter.highlight(title, theme);
   state.command = { input, colors, highlighter, formatJavascript, offered, command, sourceLines, highlighted, firstLineColored };
   return state.command;
+}
+
+/** Wrap a text once per width: Ctrl+O and transcript-wide redraws draw every past call again.
+ * @example wrappedOnce(undefined, "hello world", 5, () => ["hello", "world"]).rows // ["hello", "world"]
+ */
+function wrappedOnce(last: Wrapped | undefined, text: string, width: number, wrap: () => string[]): Wrapped {
+  return last?.width === width && last.text === text ? last : { text, width, rows: wrap() };
 }
 
 /** Draw the command, using a numbered box for multiline formatted input; collapsed boxes hide their middle rows.
  * @example commandRows(preparedCommand(state, "echo hi", theme, highlighter, undefined), undefined, theme, "accent", false).render(80) // A syntax-colored Bash header.
  */
-function commandRows({ command, sourceLines, highlighted, firstLineColored }: PreparedCommand, timeout: number | undefined, theme: Theme, bullet: "warning" | "error" | "accent", expanded: boolean): Component {
+function commandRows(prepared: PreparedCommand, timeout: number | undefined, theme: Theme, bullet: "warning" | "error" | "accent", expanded: boolean): Component {
+  const { command, sourceLines, highlighted, firstLineColored } = prepared;
   const prefix = `${theme.fg(bullet, "● ")}${theme.bold("Bash ")}`;
   const facts = commandFacts(command, timeout);
   const suffix = facts.length ? theme.fg("dim", ` · ${facts.join(" · ")}`) : "";
@@ -191,10 +201,11 @@ function commandRows({ command, sourceLines, highlighted, firstLineColored }: Pr
     if (sourceLines.length === 1 && visibleWidth(candidates[0]) <= width) return [header];
     const numberWidth = sourceLines.length > 1 ? Math.max(2, String(sourceLines.length).length) : 0;
     const codeWidth = Math.max(1, width - 4 - (numberWidth ? numberWidth + 1 : 0));
-    const rows = highlighted.flatMap((line, index) => wrapTextWithAnsi(line || " ", codeWidth).map((segment, segmentIndex) => {
+    prepared.wrapped = wrappedOnce(prepared.wrapped, command, codeWidth, () => highlighted.flatMap((line, index) => wrapTextWithAnsi(line || " ", codeWidth).map((segment, segmentIndex) => {
       const number = segmentIndex === 0 ? theme.fg("muted", String(index + 1).padStart(numberWidth)) : " ".repeat(numberWidth);
       return numberWidth ? `${number} ${segment}` : segment;
-    }));
+    })));
+    const { rows } = prepared.wrapped;
     if (expanded || rows.length <= PREVIEW_ROWS) return [header, ...box(rows, width, theme)];
     const hint = wrapTextWithAnsi(`${theme.fg("muted", `… ${rows.length - PREVIEW_ROWS} more lines · `)}${keyHint("app.tools.expand", "to expand")}`, Math.max(1, width - 4));
     return [header, ...box([...rows.slice(0, PREVIEW_ROWS / 2), ...hint, ...rows.slice(-PREVIEW_ROWS / 2)], width, theme)];
@@ -351,7 +362,9 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
       return new BashDisplay(width => {
         if (!parsed.body.trim()) return ["", `${caption}${theme.fg("dim", " · ")}${theme.fg("muted", options.isPartial ? "waiting for output" : "no output")}`];
         const innerWidth = Math.max(1, width - 4);
-        const { skippedCount, visualLines } = truncateToVisualLines(styled, options.expanded ? Infinity : PREVIEW_ROWS, innerWidth);
+        const { rows } = context.state.output = wrappedOnce(context.state.output, styled, innerWidth, () => truncateToVisualLines(styled, Infinity, innerWidth).visualLines);
+        const skippedCount = options.expanded ? 0 : Math.max(0, rows.length - PREVIEW_ROWS);
+        const visualLines = rows.slice(skippedCount);
         const hint = skippedCount ? wrapTextWithAnsi(`${theme.fg("muted", `… ${skippedCount} earlier lines · `)}${keyHint("app.tools.expand", "to expand")}`, innerWidth) : [];
         const outputPath = details?.fullOutputPath ? wrapTextWithAnsi(theme.fg("muted", `Full output: ${displayText(details.fullOutputPath)}`), width) : [];
         return ["", ...box([...hint, ...visualLines], width, theme, caption), ...outputPath];

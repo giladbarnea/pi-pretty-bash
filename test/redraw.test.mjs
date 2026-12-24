@@ -8,12 +8,17 @@ const PAST_CALLS = 200;
 const packageRoot = new URL("./", import.meta.resolve("@earendil-works/pi-coding-agent"));
 const { loadAllHighlightLanguages } = await import(new URL("utils/syntax-highlight.js", packageRoot).href);
 
-test("past calls recolor heredoc bodies whose grammar Pi loads after the first draw", async () => {
+test("when Pi loads its remaining grammars, heredoc bodies are recolored and no other past call is prepared again", async () => {
   // Pi draws a resumed transcript before loading its deferred grammars (diff among them), then redraws everything.
   const patch = ["git apply <<'PATCH'\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\nPATCH"];
   const session = await mountSession(patch, { expanded: true });
   const beforeLoad = session.frame();
+  const heredocFree = await mountSession(sessionCommands(PAST_CALLS).filter(command => !command.includes("<<")));
+  heredocFree.frame();
   await loadAllHighlightLanguages();
+  takeWork();
+  heredocFree.frame();
+  assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "New grammars cannot change a command without a heredoc");
   const fresh = (await mountSession(patch, { expanded: true })).frame();
   assert.notDeepEqual(fresh, beforeLoad, "The fixture must draw the PATCH body differently once diff is loaded");
   assert.deepEqual(session.frame(), fresh, "After the deferred grammars load, a redraw must match a fresh render");
@@ -48,4 +53,48 @@ test("redrawn past calls match a fresh render, and a theme change recolors them"
   const lightRedraw = session.frame();
   assert.notDeepEqual(lightRedraw, darkRedraw, "The fixture's themes must draw differently");
   assert.deepEqual(lightRedraw, (await mountSession(sessionCommands(14), { themeName: "light" })).frame(), "After a theme change, a redraw must use the new theme's colors");
+});
+
+test("a one-line command is colored once, for its title and its box", async () => {
+  takeWork();
+  await mountSession(Array.from({ length: PAST_CALLS }, (_, index) => `git log --oneline -${index}`));
+  assert.equal(takeWork().parses, PAST_CALLS);
+});
+
+const longLines = Array.from({ length: 1500 }, (_, index) => `echo "line ${index} ${"some words that wrap ".repeat(12)}"`).join("\n");
+
+for (const [part, command, output] of [["command", longLines.slice(0, 15_000), "ok"], ["output", "cat log", longLines]]) {
+  test(`folding a long ${part} does not wrap it again`, async () => {
+    const folds = [];
+    const firstDraws = [];
+    for (let run = 0; run < 5; run++) {
+      const { components: [row] } = await mountSession([command]);
+      row.updateResult({ content: [{ type: "text", text: output }], isError: false, durationMs: 1200 }, false);
+      const drawnIn = expanded => { row.setExpanded(expanded); const startedAt = performance.now(); row.render(120); return performance.now() - startedAt; };
+      firstDraws.push(drawnIn(false));
+      drawnIn(true);
+      folds.push(drawnIn(false));
+    }
+    const [first, fold] = [Math.min(...firstDraws), Math.min(...folds)];
+    // Wrapping is nearly all of a folded draw, so a fold that wraps again costs about as much as the first draw.
+    assert.ok(fold < first / 3, `The first draw took ${first.toFixed(2)} ms, folding it again ${fold.toFixed(2)} ms`);
+  });
+}
+
+test("a row that changes width, output, theme and folding draws what a fresh row would", async () => {
+  const command = longLines.slice(0, 2000);
+  const draw = (row, output, expanded, width) => {
+    row.updateResult({ content: [{ type: "text", text: output }], isError: false, durationMs: 1200 }, false);
+    row.setExpanded(expanded);
+    return row.render(width);
+  };
+  const { components: [row] } = await mountSession([command]);
+  for (const [output, expanded, width, themeName] of [
+    [longLines, false, 120, "dark"], [longLines, true, 120, "dark"], [longLines, true, 46, "dark"], [longLines, false, 46, "dark"],
+    [`${longLines}\nmore`, false, 46, "dark"], [longLines.replace("line 1499", "tail 1499"), false, 46, "dark"], [longLines, false, 46, "light"], [longLines, false, 120, "light"],
+  ]) {
+    const { components: [fresh] } = await mountSession([command], { themeName });
+    row.invalidate();
+    assert.deepEqual(draw(row, output, expanded, width), draw(fresh, output, expanded, width), JSON.stringify({ expanded, width, themeName }));
+  }
 });
