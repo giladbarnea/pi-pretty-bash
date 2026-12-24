@@ -68,7 +68,7 @@ Quote a heredoc delimiter to declare its language, like a Markdown fence.
 
 - **Renderer only:** registers with `registerToolRenderer()`. Bash's parameters, execution and the result sent to the model are untouched.
 - **Terminal-safe:** escape codes and control characters from commands and output are stripped before Pretty Bash applies its own colors.
-- **Cutoffs:** commands over 16 KiB render complete in plain text; heredoc bodies past 4 KiB per command keep Bash string colors.
+- **Cutoffs:** commands over 16 KiB render complete in plain text.
 - **Compatibility:** other extensions can own the Bash tool and add parameters. If another extension also draws Bash, load Pretty Bash first.
 
 ### Works well with

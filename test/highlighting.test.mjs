@@ -59,41 +59,22 @@ test("disposed highlighters return plain source and tolerate repeated disposal",
   assert.doesNotThrow(() => retiring.dispose(), "Repeated shutdown must not free resources twice");
 });
 
-test("embedded work has one cumulative input budget; bodies beyond it keep Bash string colors", async () => {
-  let embeddedLength = 0;
-  const bounded = await createBashHighlighter((source, language) => {
-    embeddedLength += source.length;
-    return highlightCode(source, language);
-  });
-  const bashBodyLine = theme.fg("syntaxString", "print(True)");
-  const bashBodyLines = result => result.split("\n").filter(line => line === bashBodyLine).length;
-  try {
-    const largeBody = "print(True)\n".repeat(400);
-    const smallerBody = "print(True)\n".repeat(200);
-    for (const [source, injected, bashLines] of [
-      [`cat <<'PY'\n${largeBody}PY`, 0, 400],
-      [`cat <<'PY'\n${largeBody}`, 0, 400],
-      [`cat <<'PY'\n${smallerBody}PY\ncat <<'PY'\n${smallerBody}PY`, smallerBody.length, 200],
-    ]) {
-      embeddedLength = 0;
-      const result = bounded.highlight(source, theme);
-      assert.equal(embeddedLength, injected, "The host highlighter must receive only bodies that fit the 4096-character budget");
-      assert.equal(bashBodyLines(result), bashLines, "Bodies beyond the budget must keep their Bash string colors");
-      assert.equal(stripVTControlCharacters(result), source);
-    }
-  } finally {
-    bounded.dispose();
+test("a labelled body gets its language whenever its command gets colors", () => {
+  const script = length => "import json\n" + "print(True)\n".repeat(Math.floor((length - 24) / 12)) + "#".padEnd((length - 24) % 12 + 11, "x") + "\n";
+  // 5,196 characters is the command that reported this; 16,384 is the limit past which the whole command is plain.
+  for (const [commandLength, header, tail] of [
+    [5196, "python3 - <<'PY'\n", "PY"],
+    [16_384, "python3 - <<'PY'\n", "PY"],
+    [16_384, "cat <<'PY'\nimport os\nPY\ncat <<'PY'\n", "PY"],
+    [16_384, "python3 - <<'PY'\n", ""],
+  ]) {
+    const body = script(commandLength - header.length - tail.length);
+    const source = header + body + tail;
+    assert.equal(source.length, commandLength, "The fixture must have the length it claims");
+    const result = highlighter.highlight(source, theme);
+    assert.ok(result.includes(highlightCode(body, "python").join("\n")), `A ${commandLength}-character command must color its body as Python`);
+    assert.equal(stripVTControlCharacters(result), source);
   }
-});
-
-test("an embedded body at the cumulative limit gets its language; one character more keeps Bash colors", () => {
-  const body = "#" + "x".repeat(4094) + "\n";
-  const source = `cat <<'PY'\n${body}PY`;
-  assert.ok(highlighter.highlight(source, theme).includes(highlightCode(body, "python").join("\n")), "An embedded body at the cumulative limit gets Python colors");
-  const overBudget = `cat <<'PY'\n${body}x\nPY`;
-  const result = highlighter.highlight(overBudget, theme);
-  assert.equal(result.split("\n")[2], theme.fg("syntaxString", "x"), "The first character beyond the embedded limit must leave the body to Bash colors");
-  assert.equal(stripVTControlCharacters(result), overBudget);
 });
 
 test("the streaming reparse shares the work bound", () => {

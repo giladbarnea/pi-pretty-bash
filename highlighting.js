@@ -8,11 +8,9 @@ import { Language, Parser, Query } from "web-tree-sitter";
 /** @typedef {import('./highlighting.d.ts').HighlightCode} HighlightCode */
 /** @typedef {{start: number, end: number, pattern: number, style: number}} Span */
 
-// Cooperative work limits, not a wall-clock deadline. Past the source or work limit the source is returned uncolored;
-// labelled heredoc bodies past the embedded limit keep their Bash string colors.
+// Cooperative work limits, not a wall-clock deadline. Past the source or work limit the source is returned uncolored.
 export const MAX_SOURCE_LENGTH = 16_384;
 const MAX_WORK_CHECKS = 256;
-const MAX_EMBEDDED_LENGTH = 4096;
 
 // A quoted heredoc delimiter declares its body's language, like a Markdown fence; the command is never consulted.
 /** @type {ReadonlyMap<string, string>} */
@@ -187,7 +185,6 @@ export async function createBashHighlighter(highlightCode) {
         for (const span of spans) owners.fill(span.style, span.start, span.end);
         let output = '';
         let position = 0;
-        let embeddedLength = 0;
         for (const redirect of tree.rootNode.descendantsOfType('heredoc_redirect')) {
           const start = redirect.namedChildren.find(node => node?.type === 'heredoc_start');
           const body = redirect.namedChildren.find(node => node?.type === 'heredoc_body');
@@ -199,8 +196,6 @@ export async function createBashHighlighter(highlightCode) {
           const bodyStart = headerEnd + 1;
           if (headerEnd < 0 || bodyStart < position || bodyStart >= source.length) continue;
           const end = Math.min(body.endIndex, source.length);
-          if (embeddedLength + end - bodyStart > MAX_EMBEDDED_LENGTH) continue;
-          embeddedLength += end - bodyStart;
           output += paint(source.slice(position, bodyStart), owners.subarray(position, bodyStart), theme);
           const bodySource = source.slice(bodyStart, end);
           // The body runs up to its terminator, so a <<- terminator's leading tabs end it; they stay out of the formatter.

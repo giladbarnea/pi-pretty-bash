@@ -156,13 +156,12 @@ test("direct Bash keeps quoted EOF heredocs as Bash strings", () => {
   assert.ok(!bodyRow.includes(highlightCode("import json", "python")[0].split(" ")[0]), `An unlabelled body must not get Python colors: ${JSON.stringify(bodyRow)}`);
 });
 
-test("direct Bash keeps complete source, layout and Bash string colors for bodies beyond the embedded budget", () => {
+test("direct Bash keeps complete source and layout for a long body, colored in its language", () => {
   const command = "cat <<'PY'\n" + "print(True)\n".repeat(400) + "PY\nprintf END";
   const { lines, plain, result } = render(command, "unchanged result", { width: 60, expanded: true });
   const bodyRows = lines.filter(line => /│\s+\d+ print\(True\)/.test(stripVTControlCharacters(line)));
   assert.equal(bodyRows.length, 400, "Every body line must remain inspectable");
-  assert.ok(bodyRows.every(line => !line.includes(highlightCode("print(True)", "python")[0].split("(")[0])), "Bodies beyond the budget must not invoke embedded syntax coloring");
-  assert.ok(bodyRows.every(line => line.includes(drawingTheme.fg("syntaxString", "print(True)"))), "Bodies beyond the budget keep their Bash string colors");
+  assert.ok(bodyRows.every(line => line.includes(highlightCode("print(True)", "python")[0])), "Every line of a long body must get Python colors");
   assert.match(plain, /402 PY/);
   assert.match(plain, /403 printf END/);
   assert.ok(lines.every(line => visibleWidth(line) <= 60));

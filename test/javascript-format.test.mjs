@@ -189,7 +189,7 @@ test("a body the formatter declines stays original and is not offered again", as
   });
 });
 
-test("only quoted JavaScript labels within the embedded budget reach the formatter, and a <<- terminator keeps its indented line", async () => {
+test("only quoted JavaScript labels in commands within the size limit reach the formatter, and a <<- terminator keeps its indented line", async () => {
   const { calls, format } = stubFormatter();
   await withSession([prettyBash, codemode(format)], ({ call }) => {
     for (const label of ["JS", "JAVASCRIPT", "NODE", "JXA"]) {
@@ -197,9 +197,9 @@ test("only quoted JavaScript labels within the embedded budget reach the formatt
     }
     assert.match(call({ command: `node <<-'JS'\n\t${COMPACT}\n\tJS\necho done` }).plain(), /3 console\.log\(a\.b\);\s+│\n│\s+4 {4}JS\s+│\n│\s+5 echo done/, "The tab-indented terminator keeps its own indented line");
     assert.equal(calls.length, 5);
-    const oversized = `${COMPACT}/*${"x".repeat(4096)}*/`;
+    const oversized = `${COMPACT}/*${"x".repeat(16_384)}*/`;
     for (const command of [`cat <<JS\n${COMPACT}\nJS`, `node <<'TS'\n${COMPACT}\nTS`, `node <<'JS'\n${oversized}\nJS`]) call({ command }).plain();
-    assert.equal(calls.length, 5, "Unquoted, non-JavaScript and over-budget bodies are never offered");
+    assert.equal(calls.length, 5, "Unquoted, non-JavaScript and oversized bodies are never offered");
   });
 });
 
