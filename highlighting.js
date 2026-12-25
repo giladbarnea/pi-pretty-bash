@@ -25,6 +25,9 @@ const PROGRAM_LANGUAGES = new Map([['python', 'python'], ['node', 'javascript']]
 // Any other word there may be a file, a module or inline code that reads the body as data, so the body keeps its Bash colors.
 // `uv run` may stand before the name, with flags of at most one value each. No flag can also match as the name, so the pattern takes linear time.
 const RUNS_HEREDOC = /^(?:uv\s+run\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*)?(?:(?!-)\S*\/)?(python|node)[\d.]*(?:\s+-\S+)*(?:\s+-(?:\s.*)?)?$/s;
+// From a heredoc's marker: another `<<` before its own, or after it, on the same command line; a trailing backslash continues the line.
+// Each search stops at the nearest one, so a line of many heredocs takes linear time.
+const SHARES_LINE = /(?<=<<(?:[^\n]|\\\n)*?<<-?[ \t]*)|(?:[^\n]|\\\n)*?<</y;
 // From a heredoc's `<<` back to the command it feeds: the last one of the list or pipeline before it.
 /** @type {Record<string, 'previousSibling' | 'firstChild' | 'lastNamedChild'>} */
 const TOWARD_COMMAND = { file_redirect: 'previousSibling', redirected_statement: 'firstChild', negated_command: 'lastNamedChild', list: 'lastNamedChild', pipeline: 'lastNamedChild' };
@@ -72,6 +75,17 @@ function heredocLabel(delimiter) {
   return /^(['"])([A-Z]+)\1$/.exec(delimiter)?.[2];
 }
 
+/** Whether another heredoc starts on the same command line. The grammar then gives a heredoc the other one's body, or the commands after both.
+ * @param {number} markerStart
+ * @param {string} source
+ * @returns {boolean}
+ * @example sharesLine(6, "cat <<'EOF' && cat <<'END'") === true && sharesLine(6, "cat <<'EOF'\ncat <<'END'") === false
+ */
+function sharesLine(markerStart, source) {
+  SHARES_LINE.lastIndex = markerStart;
+  return SHARES_LINE.test(source);
+}
+
 /** Name a quoted heredoc's language, from its delimiter or else from the command that runs its body.
  * The command stands in the same place before `<<` in a finished tree and in the error tree of a streaming heredoc.
  * @param {import('web-tree-sitter').Node} start
@@ -84,6 +98,7 @@ function heredocLanguage(start, source) {
   if (!label) return undefined;
   const declared = HEREDOC_LANGUAGES.get(label);
   if (declared) return declared;
+  if (sharesLine(start.startIndex, source)) return undefined;
   const operator = start.previousSibling;
   let command = operator?.previousSibling ?? operator?.parent?.previousSibling;
   while (command && TOWARD_COMMAND[command.type]) command = command[TOWARD_COMMAND[command.type]];

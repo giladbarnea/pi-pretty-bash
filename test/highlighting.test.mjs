@@ -158,6 +158,28 @@ test("a body that its command does not run as a script keeps Bash string colors"
   }
 });
 
+test("heredocs that start on one command line never take a program's language, finished or at any streamed prefix", async () => {
+  // The grammar gives such a heredoc the other one's body, or the commands after both.
+  const injected = [];
+  const recorder = await createBashHighlighter((source, language) => { injected.push(source); return highlightCode(source, language); });
+  try {
+    for (const source of [
+      "python3 - <<'EOF' 2>/dev/null || uv run python3 - <<'noop'\nEOF\nnoop\ngit status --short\ncat > notes.md <<'EOF'\nplain words\nEOF",
+      "python3 - <<'EOF' || uv run python3 - <<'NOOP'\nprint(1)\nEOF\nprint(2)\nNOOP\ngit status",
+      "cat > d.txt <<'DATA' && python3 - <<'EOF'\nplain data\nDATA\nprint(1)\nEOF\ngit status",
+      "python3 - <<'EOF' || \\\n  uv run python3 - <<'NOOP'\nprint(1)\nEOF\nprint(2)\nNOOP\ngit status",
+    ]) {
+      for (let length = 0; length <= source.length; length++) {
+        const prefix = source.slice(0, length);
+        assert.equal(stripVTControlCharacters(recorder.highlight(prefix, theme)), prefix);
+        assert.deepEqual(injected, [], `No text may get Python colors: ${JSON.stringify(prefix)}`);
+      }
+    }
+  } finally {
+    recorder.dispose();
+  }
+});
+
 test("a body colored by its command takes its colors at every streamed prefix, in any surrounding Bash", () => {
   const body = "import os\nEOFS = {'EOF': True}\n  EOF\nprint('שלום 🚀')\n";
   for (const [before, after] of [
