@@ -212,7 +212,8 @@ function preparedCommand(state: RenderState, input: string, theme: Theme, highli
   const sourceLines = command.split("\n");
   const highlighted = highlightedText.split("\n");
   const title = sourceLines[0].trim() || "…";
-  state.command = { input, colors, grammars: usedGrammars, formatJavascript, offered, command, sourceLines, highlighted, title, titleColored: title === command ? highlightedText : undefined };
+  // /reload hands commands over, and the formatter would keep the load it came from in memory with them.
+  state.command = { input, colors, grammars: usedGrammars, formatJavascript: offered ? formatJavascript : undefined, offered, command, sourceLines, highlighted, title, titleColored: title === command ? highlightedText : undefined };
   return state.command;
 }
 

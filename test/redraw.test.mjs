@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { takeWork } from "../bench/work-counter.mjs";
-import { initTheme } from "@earendil-works/pi-coding-agent";
+import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { mountSession, sessionCommands } from "../bench/session.mjs";
 
 const PAST_CALLS = 200;
@@ -82,6 +84,34 @@ test("rows handed over by /reload still follow the theme, the width and their ow
   const changed = { themeName: "light", width: 46, rebuilt: true };
   const after = await mountSession(["echo one", "echo changed"], { ...changed, reloaded: true });
   assert.deepEqual(after.frame(), (await mountSession(["echo one", "echo changed"], changed)).frame());
+});
+
+test("a call handed over by /reload does not keep the earlier load's formatter in memory", async () => {
+  const command = "git log --oneline";
+  const liveCallThenReload = async () => {
+    const formatJavascript = source => source;
+    const { definition, shutDown } = await mountSession([], { formatJavascript });
+    const row = new ToolExecutionComponent("bash", "call-0", { command: "git log" }, { showImages: false }, definition, { requestRender() {} }, process.cwd());
+    // The last text and the end of the arguments reach the row between two frames, so its command is first prepared with the formatter at hand.
+    row.updateArgs({ command });
+    row.setArgsComplete();
+    row.updateResult({ content: [{ type: "text", text: "ok 0\n" }], isError: false, durationMs: 1200 }, false);
+    row.render(120);
+    shutDown("reload");
+    return new WeakRef(formatJavascript);
+  };
+  const formatter = await liveCallThenReload();
+  takeWork();
+  const reloaded = await mountSession([command], { rebuilt: true, reloaded: true });
+  assert.equal(takeWork().formats, 0, "The fixture must hand the call over");
+  setFlagsFromString("--expose-gc");
+  const collectGarbage = runInNewContext("gc");
+  for (let turn = 0; turn < 5 && formatter.deref(); turn++) {
+    await new Promise(resolve => setImmediate(resolve));
+    collectGarbage();
+  }
+  assert.equal(formatter.deref(), undefined, "The formatter of the load before the reload must be collectable");
+  assert.equal(reloaded.components.length, 1);
 });
 
 test("redrawing does not color a JSON output again", async () => {
