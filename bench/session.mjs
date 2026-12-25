@@ -56,5 +56,5 @@ export async function mountSession(commands, { width = 120, expanded = false, th
   const frame = () => components.flatMap(component => { component.invalidate(); return component.render(width); });
   /** End the session as Pi does before it loads the extension again or quits. */
   const shutDown = reason => handlers.get("session_shutdown")({ type: "session_shutdown", reason });
-  return { components, frame, shutDown };
+  return { components, frame, shutDown, definition };
 }

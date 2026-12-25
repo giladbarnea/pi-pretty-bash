@@ -93,6 +93,25 @@ test("redrawing does not color a JSON output again", async () => {
   assert.ok(redraw < first / 3, `The first draw took ${first.toFixed(2)} ms, a redraw ${redraw.toFixed(2)} ms`);
 });
 
+test("a theme that differs only in its border color recolors finished boxes", async () => {
+  const { definition } = await mountSession([]);
+  const theme = border => ({ fg: (color, text) => `\x1b[${color === "borderMuted" ? border : 37}m${text}\x1b[39m`, bold: text => text, italic: text => text });
+  const args = { command: "echo one\necho two" }, result = { content: [{ type: "text", text: "one\ntwo" }] };
+  const draw = (state, colors) => {
+    const context = { state, args, toolCallId: "call", isPartial: false, isError: false, expanded: true, durationMs: 1200, invalidate() {} };
+    return [definition.renderCall(args, colors, context), definition.renderResult(result, { expanded: true, isPartial: false }, colors, context)].flatMap(component => component.render(60));
+  };
+  const state = {};
+  draw(state, theme(31));
+  assert.deepEqual(draw(state, theme(32)), draw({}, theme(32)));
+});
+
+test("the header of a command with more lines has the colors its first line has alone", async () => {
+  const { components: [one, more] } = await mountSession(["git log --oneline", "git log --oneline\necho done"]);
+  const [short, long] = [one, more].map(row => row.render(120)[1]);
+  assert.ok(long.startsWith(short), JSON.stringify([short, long]));
+});
+
 const longLines = Array.from({ length: 1500 }, (_, index) => `echo "line ${index} ${"some words that wrap ".repeat(12)}"`).join("\n");
 
 for (const [part, command, output] of [["command", longLines.slice(0, 15_000), "ok"], ["output", "cat log", longLines]]) {
