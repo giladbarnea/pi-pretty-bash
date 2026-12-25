@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import {
   highlightCode,
@@ -37,6 +39,12 @@ let usedGrammars: string | undefined;
 // (`createPreviewWindow`), so saved calls format only among the newest 256 Bash calls. Unanswered, bodies stay as written.
 const JAVASCRIPT_FORMATTER_CHANNEL = "pi-pretty-bash:javascript-formatter";
 
+const KEPT_ROWS = Symbol.for("pi-pretty-bash.kept-rows");
+// Pi builds every row anew on /reload. What the finished rows drew passes to the next load of this same file, which would
+// otherwise color and wrap it all again. After an update the file differs, and its rows start fresh.
+const SOURCE = `${import.meta.url} ${statSync(fileURLToPath(import.meta.url)).ctimeMs}`;
+const handover = globalThis as { [KEPT_ROWS]?: { source: string; rows: Map<string, KeptRow> } };
+
 type BashArguments = { command?: string; timeout?: number };
 type FormatJavascript = (source: string) => string;
 /** Pretty Codemode's window over the chat's newest calls; see its src/previews.ts. */
@@ -44,9 +52,10 @@ type PreviewWindow = { sync(toolCallIds: Iterable<string>): void; add(toolCallId
 type FormatterRequest = { format?: FormatJavascript; createPreviewWindow?: () => PreviewWindow };
 type SavedEntry = { type: string; message?: { role?: string; content?: unknown } };
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
-type PreparedCommand = { input: string; colors: string; grammars?: string; highlighter: BashHighlighter; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; title: string; titleColored?: string; boxed?: Boxed };
+type PreparedCommand = { input: string; colors: string; grammars?: string; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; title: string; titleColored?: string; boxed?: Boxed };
 type Boxed = { text: string; border: string; limit: number; rows: string[] };
-type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript; jsonLines?: { body: string; colors: string; styled?: string }; output?: Boxed };
+type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript; json?: { body: string; colors: string; styled?: string }; output?: Boxed };
+type KeptRow = Pick<RenderState, "command" | "json" | "output">;
 type Context = Omit<Parameters<NonNullable<ToolRenderers["renderCall"]>>[2], "state"> & { state: RenderState };
 type ParsedOutput = { body: string; status: string };
 
@@ -177,13 +186,13 @@ function themeColors(theme: Theme): string {
   return COMMAND_COLORS.map(color => theme.fg(color, "")).join("");
 }
 
-/** Format and highlight a command once per input, theme colors, grammar set, highlighter and JavaScript formatter; Pi redraws past calls on every transcript-wide invalidation.
+/** Format and highlight a command once per input, theme colors, grammar set and JavaScript formatter; Pi redraws past calls on every transcript-wide invalidation.
  * @example preparedCommand(state, "echo hi", theme, highlighter, undefined).titleColored // A syntax-colored "echo hi".
  */
 function preparedCommand(state: RenderState, input: string, theme: Theme, highlighter: BashHighlighter, formatJavascript: FormatJavascript | undefined): PreparedCommand {
   const colors = themeColors(theme);
   // A formatter change matters only to a command whose highlighting offered a JavaScript body; Pi draws every saved call without it first.
-  if (state.command?.input === input && state.command.colors === colors && (state.command.grammars === undefined || state.command.grammars === grammarSet()) && state.command.highlighter === highlighter && (state.command.formatJavascript === formatJavascript || !state.command.offered)) return state.command;
+  if (state.command?.input === input && state.command.colors === colors && (state.command.grammars === undefined || state.command.grammars === grammarSet()) && (state.command.formatJavascript === formatJavascript || !state.command.offered)) return state.command;
   usedGrammars = undefined;
   let offered = false;
   let reshaped = false;
@@ -203,7 +212,7 @@ function preparedCommand(state: RenderState, input: string, theme: Theme, highli
   const sourceLines = command.split("\n");
   const highlighted = highlightedText.split("\n");
   const title = sourceLines[0].trim() || "…";
-  state.command = { input, colors, grammars: usedGrammars, highlighter, formatJavascript, offered, command, sourceLines, highlighted, title, titleColored: title === command ? highlightedText : undefined };
+  state.command = { input, colors, grammars: usedGrammars, formatJavascript, offered, command, sourceLines, highlighted, title, titleColored: title === command ? highlightedText : undefined };
   return state.command;
 }
 
@@ -314,15 +323,16 @@ function isJsonLines(output: string): boolean {
   });
 }
 
-/** Color each line of a JSON Lines body on its own, as written, once per body and theme colors; undefined for any other body.
+/** Color a body that is one JSON document or JSON Lines, as written, once per body and theme colors; undefined for any other body.
  * Pi draws every past result again on each transcript-wide invalidation.
- * @example styledJsonLines({}, '{"id":1}\n{"id":2}', colors) // Two JSON-colored lines.
+ * @example styledJson({}, '{"id":1}\n{"id":2}', colors) // Two JSON-colored lines.
  */
-function styledJsonLines(state: RenderState, body: string, colors: string): string | undefined {
-  if (state.jsonLines?.body !== body || state.jsonLines.colors !== colors) {
-    state.jsonLines = { body, colors, styled: isJsonLines(body) ? body.split("\n").map(line => highlightCode(line, "json").join("\n")).join("\n") : undefined };
+function styledJson(state: RenderState, body: string, colors: string): string | undefined {
+  if (state.json?.body !== body || state.json.colors !== colors) {
+    const parts = isJson(body) ? [body] : isJsonLines(body) ? body.split("\n") : undefined;
+    state.json = { body, colors, styled: parts?.map(part => highlightCode(part, "json").join("\n")).join("\n") };
   }
-  return state.jsonLines.styled;
+  return state.json.styled;
 }
 
 export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
@@ -334,9 +344,21 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
     state.endedAt ??= Date.now();
     active.delete(state);
   };
+  const keptRows = handover[KEPT_ROWS]?.source === SOURCE ? handover[KEPT_ROWS].rows : new Map<string, KeptRow>();
+  delete handover[KEPT_ROWS];
+  // Weak, so that rows Pi drops, as after a compaction, can go.
+  const finished = new Map<string, WeakRef<RenderState>>();
+  const keepRows = (): void => {
+    const rows = Array.from(finished).flatMap(([id, reference]): [string, KeptRow][] => {
+      const state = reference.deref();
+      // A copy: the old rows may still be drawn after their highlighter is gone.
+      return state?.command ? [[id, { command: { ...state.command }, json: state.json, output: state.output }]] : [];
+    });
+    handover[KEPT_ROWS] = { source: SOURCE, rows: new Map(rows) };
+  };
   const stopTimers = (): void => { for (const state of active) finish(state); };
   pi.on("agent_end", stopTimers);
-  pi.on("session_shutdown", () => { stopTimers(); highlighter.dispose(); });
+  pi.on("session_shutdown", ({ reason }) => { stopTimers(); if (reason === "reload") keepRows(); highlighter.dispose(); });
   let javascript: { format: FormatJavascript; savedCalls: PreviewWindow } | undefined;
   const syncSavedCalls = (_event: unknown, context: ExtensionContext): void => javascript?.savedCalls.sync(bashCallIds(context.sessionManager.buildContextEntries()));
   pi.on("session_start", (event, context) => {
@@ -344,6 +366,7 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
     pi.events.emit(JAVASCRIPT_FORMATTER_CHANNEL, request);
     javascript = request.format && request.createPreviewWindow ? { format: request.format, savedCalls: request.createPreviewWindow() } : undefined;
     syncSavedCalls(event, context);
+    keptRows.clear();
   });
   pi.on("session_tree", syncSavedCalls);
   pi.on("session_compact", syncSavedCalls);
@@ -355,6 +378,8 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
     renderShell: "self",
     renderCall(args: unknown, theme: Theme, context: Context) {
       const { state } = context;
+      Object.assign(state, keptRows.get(context.toolCallId));
+      keptRows.delete(context.toolCallId);
       if (context.executionStarted && context.isPartial && state.startedAt === undefined && state.endedAt === undefined) {
         state.startedAt = Date.now();
         state.timer = setInterval(context.invalidate, 1000);
@@ -378,7 +403,10 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
       const details = result.details as BashToolDetails | undefined;
       const parsed = parseOutput(output, context.isError, options.isPartial);
       if (details?.truncation?.truncated) parsed.body = parsed.body.replace(/\n*\[Showing [^\]]*\]\s*$/, "");
-      if (!options.isPartial) finish(context.state);
+      if (!options.isPartial) {
+        finish(context.state);
+        if (finished.get(context.toolCallId)?.deref() !== context.state) finished.set(context.toolCallId, new WeakRef(context.state));
+      }
       const duration = context.durationMs ?? (context.state.startedAt === undefined ? undefined : (context.state.endedAt ?? Date.now()) - context.state.startedAt);
       const truncation = details?.truncation;
       const count = parsed.body ? parsed.body.split("\n").length : 0;
@@ -390,9 +418,8 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
         ...(truncation?.truncated ? [`${theme.fg("warning", "truncated")} ${theme.fg("dim", `${kilobytes(truncation.outputBytes)} / ${kilobytes(truncation.totalBytes)}`)}`] : []),
       ].join(theme.fg("dim", " · "));
       const highlightable = !options.isPartial && !truncation?.truncated && output.length <= JSON_HIGHLIGHT_MAX_BYTES && Buffer.byteLength(output, "utf8") <= JSON_HIGHLIGHT_MAX_BYTES;
-      const highlighted = highlightable && isJson(parsed.body);
-      const jsonLines = highlightable && !highlighted ? styledJsonLines(context.state, parsed.body, themeColors(theme)) : undefined;
-      const styled = highlighted ? highlightCode(parsed.body, "json").join("\n") : jsonLines ?? parsed.body.split("\n").map(line => theme.fg("toolOutput", line)).join("\n");
+      const json = highlightable ? styledJson(context.state, parsed.body, themeColors(theme)) : undefined;
+      const styled = json ?? parsed.body.split("\n").map(line => theme.fg("toolOutput", line)).join("\n");
       return new BashDisplay((width, limit) => {
         if (!parsed.body.trim()) return ["", fit(`${caption}${theme.fg("dim", " · ")}${theme.fg("muted", options.isPartial ? "waiting for output" : "no output")}`, limit)];
         const { rows } = context.state.output = boxedOnce(context.state.output, styled, limit, theme, () => boxRows(styled.split("\n"), width, limit, theme));

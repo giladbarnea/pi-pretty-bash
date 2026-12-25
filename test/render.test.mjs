@@ -530,7 +530,7 @@ test("live timers stop at completion and interruption", (context) => {
   const finished = redraws;
   context.mock.timers.tick(2000);
   assert.equal(redraws, finished, "Completed calls must release their timers");
-  handlers.get("session_shutdown")();
+  handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" });
 });
 
 test("pretty-bash owns only its renderer, not execution or other tools", () => {

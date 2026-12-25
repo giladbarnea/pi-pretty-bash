@@ -191,10 +191,13 @@ export async function createBashHighlighter(highlightCode) {
       // Backstop: each pass masks a position not masked before, or closes the open heredoc once. Past this ceiling, return the source uncolored.
       const maxPasses = source.split('\n').length + 2;
       let passes = 0;
+      // Without `<<` there is no heredoc to look for, and each search walks the whole tree.
+      const mayHoldHeredoc = source.includes('<<');
       let tree = parser.parse(text, null, options);
       try {
         for (;;) {
           if (!tree || ++passes > maxPasses) return source;
+          if (!mayHoldHeredoc) break;
           // tree-sitter-bash ends a heredoc at any line that starts with its delimiter, even indented (JSON under 'JS', '  PY');
           // a terminator must be the whole line, so mask the false one, same length, and parse again.
           const falseEnd = tree.rootNode.descendantsOfType('heredoc_end').find(node => {
@@ -229,7 +232,7 @@ export async function createBashHighlighter(highlightCode) {
         for (const span of spans) owners.fill(span.style, span.start, span.end);
         let output = '';
         let position = 0;
-        for (const redirect of tree.rootNode.descendantsOfType('heredoc_redirect')) {
+        for (const redirect of mayHoldHeredoc ? tree.rootNode.descendantsOfType('heredoc_redirect') : []) {
           const start = redirect.namedChildren.find(node => node?.type === 'heredoc_start');
           const body = redirect.namedChildren.find(node => node?.type === 'heredoc_body');
           const language = start && heredocLanguage(start, source);

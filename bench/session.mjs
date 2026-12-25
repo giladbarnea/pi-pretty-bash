@@ -23,8 +23,9 @@ export function sessionCommands(count) {
 
 /** Mount finished Bash calls with their results, as a resumed session shows them.
  * `rebuilt` draws them as Pi's chat rebuild does: no execution start or completed arguments before the result.
+ * `reloaded` draws them as `/reload` does: the session starts after the rows are there.
  * `formatJavascript` stands in for the formatter Pretty Codemode offers. */
-export async function mountSession(commands, { width = 120, expanded = false, themeName = "dark", rebuilt = false, formatJavascript } = {}) {
+export async function mountSession(commands, { width = 120, expanded = false, themeName = "dark", rebuilt = false, reloaded = false, formatJavascript } = {}) {
   initTheme(themeName, false);
   const native = createBashToolDefinition(process.cwd());
   const events = createEventBus();
@@ -36,7 +37,8 @@ export async function mountSession(commands, { width = 120, expanded = false, th
   const handlers = new Map();
   let resolver;
   await prettyBash({ registerToolRenderer: registered => { resolver = registered; }, on: (event, handler) => { handlers.set(event, handler); }, events });
-  handlers.get("session_start")({ type: "session_start" }, { sessionManager: { buildContextEntries: () => [] } });
+  const start = () => handlers.get("session_start")({ type: "session_start" }, { sessionManager: { buildContextEntries: () => [] } });
+  if (!reloaded) start();
   const definition = { ...native, ...resolver("bash", () => native) };
   const ui = { requestRender() {} };
   const components = commands.map((command, index) => {
@@ -49,7 +51,10 @@ export async function mountSession(commands, { width = 120, expanded = false, th
     component.updateResult({ content: [{ type: "text", text: `ok ${index}\n` }], isError: false, durationMs: 1200 }, false);
     return component;
   });
+  if (reloaded) start();
   /** Draw one frame after a transcript-wide invalidation (theme change, Ctrl+O, terminal colors), as Pi's TUI.invalidate() does. */
   const frame = () => components.flatMap(component => { component.invalidate(); return component.render(width); });
-  return { components, frame };
+  /** End the session as Pi does before it loads the extension again or quits. */
+  const shutDown = reason => handlers.get("session_shutdown")({ type: "session_shutdown", reason });
+  return { components, frame, shutDown };
 }
