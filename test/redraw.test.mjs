@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { takeWork } from "../bench/work-counter.mjs";
-import { initTheme } from "@earendil-works/pi-coding-agent";
+import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { mountSession, sessionCommands } from "../bench/session.mjs";
 
 const PAST_CALLS = 200;
@@ -59,6 +61,85 @@ test("a one-line command is colored once, for its title and its box", async () =
   takeWork();
   await mountSession(Array.from({ length: PAST_CALLS }, (_, index) => `git log --oneline -${index}`));
   assert.equal(takeWork().parses, PAST_CALLS);
+});
+
+test("/reload draws the finished calls again without preparing them, and forgets them once the session has started", async () => {
+  const commands = sessionCommands(PAST_CALLS);
+  const mountAndDraw = async options => { const session = await mountSession(commands, options); return { ...session, drawn: session.frame() }; };
+  const before = await mountAndDraw({ rebuilt: true });
+  before.shutDown("reload");
+  takeWork();
+  const after = await mountAndDraw({ rebuilt: true, reloaded: true });
+  assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "The commands are the same, so their colors are too");
+  assert.deepEqual(after.drawn, before.drawn);
+  after.shutDown("quit");
+  await mountAndDraw({ rebuilt: true, reloaded: true });
+  assert.ok(takeWork().formats >= PAST_CALLS, "Only a reload hands rows over");
+});
+
+test("rows handed over by /reload still follow the theme, the width and their own content", async () => {
+  const before = await mountSession(["echo one", "echo two"], { rebuilt: true });
+  before.frame();
+  before.shutDown("reload");
+  const changed = { themeName: "light", width: 46, rebuilt: true };
+  const after = await mountSession(["echo one", "echo changed"], { ...changed, reloaded: true });
+  assert.deepEqual(after.frame(), (await mountSession(["echo one", "echo changed"], changed)).frame());
+});
+
+test("a call handed over by /reload does not keep the earlier load's formatter in memory", async () => {
+  const command = "git log --oneline";
+  const liveCallThenReload = async () => {
+    const formatJavascript = source => source;
+    const { definition, shutDown } = await mountSession([], { formatJavascript });
+    const row = new ToolExecutionComponent("bash", "call-0", { command: "git log" }, { showImages: false }, definition, { requestRender() {} }, process.cwd());
+    // The last text and the end of the arguments reach the row between two frames, so its command is first prepared with the formatter at hand.
+    row.updateArgs({ command });
+    row.setArgsComplete();
+    row.updateResult({ content: [{ type: "text", text: "ok 0\n" }], isError: false, durationMs: 1200 }, false);
+    row.render(120);
+    shutDown("reload");
+    return new WeakRef(formatJavascript);
+  };
+  const formatter = await liveCallThenReload();
+  takeWork();
+  const reloaded = await mountSession([command], { rebuilt: true, reloaded: true });
+  assert.equal(takeWork().formats, 0, "The fixture must hand the call over");
+  setFlagsFromString("--expose-gc");
+  const collectGarbage = runInNewContext("gc");
+  for (let turn = 0; turn < 5 && formatter.deref(); turn++) {
+    await new Promise(resolve => setImmediate(resolve));
+    collectGarbage();
+  }
+  assert.equal(formatter.deref(), undefined, "The formatter of the load before the reload must be collectable");
+  assert.equal(reloaded.components.length, 1);
+});
+
+test("redrawing does not color a JSON output again", async () => {
+  const output = JSON.stringify(Array.from({ length: 2000 }, (_, index) => ({ index, name: `item ${index}` })), null, 1);
+  const { components: [row] } = await mountSession(["cat data.json"]);
+  const timed = draw => { const startedAt = performance.now(); draw(); row.render(120); return performance.now() - startedAt; };
+  const first = Math.min(...Array.from({ length: 5 }, (_, index) => timed(() => row.updateResult({ content: [{ type: "text", text: output.replace("item 0", `item ${index}`) }], isError: false, durationMs: 1200 }, false))));
+  const redraw = Math.min(...Array.from({ length: 5 }, () => timed(() => row.invalidate())));
+  assert.ok(redraw < first / 3, `The first draw took ${first.toFixed(2)} ms, a redraw ${redraw.toFixed(2)} ms`);
+});
+
+test("a theme that differs only in its border color recolors finished boxes", async () => {
+  const { definition } = await mountSession([]);
+  const theme = border => ({ fg: (color, text) => `\x1b[${color === "borderMuted" ? border : 37}m${text}\x1b[39m`, bold: text => text, italic: text => text });
+  const args = { command: "echo one\necho two" }, result = { content: [{ type: "text", text: "one\ntwo" }] };
+  const draw = (state, colors) => {
+    const context = { state, args, toolCallId: "call", isPartial: false, isError: false, expanded: true, durationMs: 1200, invalidate() {} };
+    return [definition.renderCall(args, colors, context), definition.renderResult(result, { expanded: true, isPartial: false }, colors, context)].flatMap(component => component.render(60));
+  };
+  const state = {};
+  draw(state, theme(31));
+  assert.deepEqual(draw(state, theme(32)), draw({}, theme(32)));
+});
+
+test("the header of a command with more lines has the colors its first line has alone", async () => {
+  const { components: [one, more] } = await mountSession(["git log --oneline", "git log --oneline\necho done"]);
+  const [short, long] = [one, more].map(row => row.render(120)[1]);
+  assert.ok(long.startsWith(short), JSON.stringify([short, long]));
 });
 
 const longLines = Array.from({ length: 1500 }, (_, index) => `echo "line ${index} ${"some words that wrap ".repeat(12)}"`).join("\n");
