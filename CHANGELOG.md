@@ -5,7 +5,6 @@
 ## Unreleased
 
 - See syntax colors while writing files with `cat > app.py <<'EOF'`: the filename picks the language.
-- With the private Visible Rows extension, long sessions open faster: Bash rows prepare their display only when drawn.
 
 ## 1.0.23
 
