@@ -6,6 +6,9 @@ import { Language, Parser, Query } from "web-tree-sitter";
 /** @typedef {import('./highlighting.d.ts').BashTheme} Theme */
 /** @typedef {import('./highlighting.d.ts').BashHighlighter} BashHighlighter */
 /** @typedef {import('./highlighting.d.ts').HighlightCode} HighlightCode */
+/** @typedef {import('./highlighting.d.ts').LanguageFromPath} LanguageFromPath */
+/** @typedef {import('web-tree-sitter').Node} BashNode */
+/** @typedef {{name: string, fromFile?: true}} HeredocLanguage */
 /** @typedef {{start: number, end: number, pattern: number, style: number}} Span */
 
 // Cooperative work limits, not a wall-clock deadline. Past the source or work limit the source is returned uncolored.
@@ -86,25 +89,68 @@ function sharesLine(markerStart, source) {
   return SHARES_LINE.test(source);
 }
 
-/** Name a quoted heredoc's language, from its delimiter or else from the command that runs its body.
- * The command stands in the same place before `<<` in a finished tree and in the error tree of a streaming heredoc.
- * @param {import('web-tree-sitter').Node} start
+/** Find the file a bare cat copies this heredoc to, without looking at other pipeline or list commands.
+ * @param {BashNode} start
+ * @param {BashNode | null | undefined} leading
  * @param {string} source
  * @returns {string | undefined}
- * @example heredocLanguage(start, "python3 - <<'EOF'\nprint(1)\nEOF") === 'python'
+ * @example catDestination(start, redirect, "cat > app.py <<'EOF'") === 'app.py'
  */
-function heredocLanguage(start, source) {
+function catDestination(start, leading, source) {
+  const redirects = [];
+  for (let node = leading; node?.type === 'file_redirect'; node = node.previousSibling) redirects.push(node);
+  redirects.reverse();
+  // The recovery tree can split off `cat > file` before the heredoc error, even with no shell separator.
+  const operatorStart = start.previousSibling?.startIndex ?? start.startIndex;
+  if (leading?.type === 'redirected_statement' && /^[ \t]*$/.test(source.slice(leading.endIndex, operatorStart).replaceAll('\\\n', ''))) {
+    redirects.push(...leading.childrenForFieldName('redirect').filter(node => node.type === 'file_redirect'));
+  }
+  let headerEnd = source.indexOf('\n', start.endIndex);
+  while (headerEnd >= 0 && source[headerEnd - 1] === '\\') headerEnd = source.indexOf('\n', headerEnd + 1);
+  const limit = headerEnd < 0 ? source.length : headerEnd;
+  // A recovery node spanning the body can wrap the last header redirect.
+  const next = start.nextSibling;
+  let trailing = next?.type === 'ERROR' && next.endIndex > limit ? next.firstChild : next;
+  for (; trailing?.type === 'file_redirect' && trailing.startIndex < limit; trailing = trailing.nextSibling) redirects.push(trailing);
+  // Streaming trees can put Bash nodes from the partial body directly beside the header's nodes.
+  if (trailing && trailing.startIndex < limit && !['comment', 'pipeline', '&&', '||', ';', '&'].includes(trailing.type)) return undefined;
+  let output;
+  for (const redirect of redirects) {
+    const operator = redirect.children.find(child => !child.isNamed)?.type ?? '';
+    const descriptor = redirect.childForFieldName('descriptor')?.text ?? (operator.startsWith('<') ? '0' : '1');
+    const destinations = redirect.childrenForFieldName('destination');
+    if (destinations.length !== 1 || (descriptor === '0' && redirect.startIndex > start.startIndex)) return undefined;
+    if (descriptor === '1') output = /^(>|>>|>\||&>|&>>)$/.test(operator) ? destinations[0].text : undefined;
+  }
+  const path = output?.replace(/^(['"])(.*)\1$/s, '$2');
+  return path && /\.[a-z0-9]+$/i.test(path) ? path : undefined;
+}
+
+/** Name a quoted heredoc's language from its delimiter, the command running it, or the file cat writes.
+ * @param {BashNode} start
+ * @param {string} source
+ * @param {LanguageFromPath} languageFromPath
+ * @returns {HeredocLanguage | undefined}
+ * @example heredocLanguage(start, "python3 - <<'EOF'\nprint(1)\nEOF", languageFromPath)?.name === 'python'
+ */
+function heredocLanguage(start, source, languageFromPath) {
   const label = heredocLabel(start.text);
   if (!label) return undefined;
   const declared = HEREDOC_LANGUAGES.get(label);
-  if (declared) return declared;
+  if (declared) return { name: declared };
   if (sharesLine(start.startIndex, source)) return undefined;
   const operator = start.previousSibling;
-  let command = operator?.previousSibling ?? operator?.parent?.previousSibling;
+  const leading = operator?.previousSibling ?? operator?.parent?.previousSibling;
+  let command = leading;
   while (command && TOWARD_COMMAND[command.type]) command = command[TOWARD_COMMAND[command.type]];
   const name = command?.childForFieldName('name');
   const program = command && name && RUNS_HEREDOC.exec(source.slice(name.startIndex, command.endIndex).replaceAll('\\\n', ' '))?.[1];
-  return program ? PROGRAM_LANGUAGES.get(program) : undefined;
+  const runs = program ? PROGRAM_LANGUAGES.get(program) : undefined;
+  if (runs) return { name: runs };
+  if (name?.text !== 'cat' || command?.childForFieldName('argument')) return undefined;
+  const destination = catDestination(start, leading, source);
+  const language = destination && languageFromPath(destination);
+  return typeof language === 'string' ? { name: language, fromFile: true } : undefined;
 }
 
 /** Whether a line ends a heredoc: Bash requires the whole line to be the delimiter; `<<-` first strips leading tabs, never spaces.
@@ -169,10 +215,11 @@ function paint(source, owners, theme) {
 /** Initialize a synchronous, theme-aware Bash highlighter. Callers supply already-sanitized display text
  * and the host's code highlighter for heredoc bodies in another language, so no second Pi runtime is imported.
  * @param {HighlightCode} highlightCode
+ * @param {LanguageFromPath} [languageFromPath]
  * @returns {Promise<BashHighlighter>}
  * @example const highlighter = await createBashHighlighter(highlightCode); highlighter.highlight('git status', theme);
  */
-export async function createBashHighlighter(highlightCode) {
+export async function createBashHighlighter(highlightCode, languageFromPath = () => undefined) {
   const language = await loadGrammar();
   const query = new Query(language, readFileSync(new URL('./assets/bash.scm', import.meta.url), 'utf8'));
   const captureStyles = new Map(query.captureNames.map(name => [name, captureStyle(name)]));
@@ -209,7 +256,7 @@ export async function createBashHighlighter(highlightCode) {
           });
           // A streaming heredoc has no terminator yet; close it synthetically so its body parses as it will when complete.
           const open = closed ? undefined : tree.rootNode.descendantsOfType('heredoc_start').find(node => node.parent?.type !== 'heredoc_redirect');
-          const openLabel = open && heredocLanguage(open, source) && heredocLabel(open.text);
+          const openLabel = open && heredocLanguage(open, source, languageFromPath) && heredocLabel(open.text);
           if (!falseEnd && !openLabel) break;
           const masked = falseEnd && falseEnd.endIndex - falseEnd.text.trimStart().length;
           text = masked === undefined ? `${text}\n${openLabel}\n` : `${text.slice(0, masked)}\x7f${text.slice(masked + 1)}`;
@@ -235,7 +282,7 @@ export async function createBashHighlighter(highlightCode) {
         for (const redirect of mayHoldHeredoc ? tree.rootNode.descendantsOfType('heredoc_redirect') : []) {
           const start = redirect.namedChildren.find(node => node?.type === 'heredoc_start');
           const body = redirect.namedChildren.find(node => node?.type === 'heredoc_body');
-          const language = start && heredocLanguage(start, source);
+          const language = start && heredocLanguage(start, source, languageFromPath);
           if (!body || !language) continue;
           // tree-sitter-bash starts the body after its leading whitespace and blank lines; the host highlights the body as written.
           const headerEnd = source.indexOf('\n', source.slice(0, body.startIndex).trimEnd().length);
@@ -246,8 +293,8 @@ export async function createBashHighlighter(highlightCode) {
           const bodySource = source.slice(bodyStart, end);
           // The body runs up to its terminator, so a <<- terminator's leading tabs end it; they stay out of the formatter.
           const code = bodySource.slice(0, bodySource.lastIndexOf('\n') + 1);
-          const display = formatJavascript && language === 'javascript' && closedInSource(redirect, source, start.text.slice(1, -1)) ? formatJavascript(code) + bodySource.slice(code.length) : bodySource;
-          output += highlightCode(display, language).join('\n');
+          const display = formatJavascript && !language.fromFile && language.name === 'javascript' && closedInSource(redirect, source, start.text.slice(1, -1)) ? formatJavascript(code) + bodySource.slice(code.length) : bodySource;
+          output += highlightCode(display, language.name, language.fromFile).join('\n');
           position = end;
         }
         return output + paint(source.slice(position), owners.subarray(position), theme);

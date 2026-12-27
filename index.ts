@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import {
+  getLanguageFromPath,
   highlightCode,
   keyHint,
   type BashToolDetails,
@@ -26,14 +27,20 @@ const COMMAND_COLORS = [
   "syntaxFunction", "syntaxKeyword", "syntaxType", "syntaxString", "syntaxVariable", "syntaxOperator",
   "syntaxComment", "syntaxNumber", "syntaxPunctuation", "text", "muted", "mdCodeBlock", "toolDiffAdded", "toolDiffRemoved",
 ] as const;
-// Pi registers its eager grammars at startup and all the others in one later step (loadAllHighlightLanguages),
-// so whether one deferred grammar, diff, colors this probe tells which grammar set highlighted a heredoc body.
-const GRAMMAR_PROBE = "-a\n+b";
-const grammarSet = (): string => highlightCode(GRAMMAR_PROBE, "diff").join("\n");
-// The heredoc languages that later step can recolor: diff is deferred itself, and JavaScript and TypeScript embed HTML, CSS and GraphQL.
+// Pi loads all deferred grammars together. Probe one per event-loop turn until they arrive, not once per row on every redraw.
+const GRAMMAR_PROBE = "<b>x</b>";
+let deferredLoaded = false;
+let checkedGrammars = false;
+const grammarSet = (): boolean => {
+  if (deferredLoaded || checkedGrammars) return deferredLoaded;
+  checkedGrammars = true;
+  queueMicrotask(() => { checkedGrammars = false; });
+  deferredLoaded = highlightCode(GRAMMAR_PROBE, "html")[0] !== highlightCode(GRAMMAR_PROBE)[0];
+  return deferredLoaded;
+};
+// File extensions can also pick any language Pi knows, including a deferred grammar.
 const LATE_LANGUAGES = new Set(["diff", "javascript", "typescript"]);
-// The grammar set that colored such a body in the command being highlighted, if it has one.
-let usedGrammars: string | undefined;
+let usedGrammars: boolean | undefined;
 // Pretty Bash carries no JavaScript formatter. At session start it emits a request on Pi's extension event bus;
 // Pretty Codemode, when loaded, answers with its formatter (`format`) and the newest-256 window its own previews use
 // (`createPreviewWindow`), so saved calls format only among the newest 256 Bash calls. Unanswered, bodies stay as written.
@@ -52,7 +59,7 @@ type PreviewWindow = { sync(toolCallIds: Iterable<string>): void; add(toolCallId
 type FormatterRequest = { format?: FormatJavascript; createPreviewWindow?: () => PreviewWindow };
 type SavedEntry = { type: string; message?: { role?: string; content?: unknown } };
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
-type PreparedCommand = { input: string; colors: string; grammars?: string; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; title: string; titleColored?: string; boxed?: Boxed };
+type PreparedCommand = { input: string; colors: string; grammars?: boolean; formatJavascript?: FormatJavascript; offered: boolean; command: string; sourceLines: string[]; highlighted: string[]; title: string; titleColored?: string; boxed?: Boxed };
 type Boxed = { text: string; border: string; limit: number; rows: string[] };
 type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<typeof setInterval>; command?: PreparedCommand; formatJavascript?: FormatJavascript; json?: { body: string; colors: string; styled?: string }; output?: Boxed };
 type KeptRow = Pick<RenderState, "command" | "json" | "output">;
@@ -174,8 +181,8 @@ function cachedJavascriptFormat(format: FormatJavascript): FormatJavascript {
 /** Color a heredoc body with Pi's highlighter, noting the grammar set when a later one could color it differently.
  * @example highlightBody("print(1)", "python") // One Python-colored line.
  */
-function highlightBody(body: string, language: string): string[] {
-  if (LATE_LANGUAGES.has(language)) usedGrammars = grammarSet();
+function highlightBody(body: string, language: string, fromFile?: boolean): string[] {
+  if (fromFile || LATE_LANGUAGES.has(language)) usedGrammars = grammarSet();
   return highlightCode(body, language);
 }
 
@@ -337,7 +344,7 @@ function styledJson(state: RenderState, body: string, colors: string): string | 
 }
 
 export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
-  const highlighter = await createBashHighlighter(highlightBody);
+  const highlighter = await createBashHighlighter(highlightBody, getLanguageFromPath);
   const active = new Set<RenderState>();
   const finish = (state: RenderState): void => {
     if (state.timer) clearInterval(state.timer);

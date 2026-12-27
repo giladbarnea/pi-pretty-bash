@@ -12,18 +12,24 @@ const { loadAllHighlightLanguages } = await import(new URL("utils/syntax-highlig
 
 test("when Pi loads its remaining grammars, heredoc bodies are recolored and no other past call is prepared again", async () => {
   // Pi draws a resumed transcript before loading its deferred grammars (diff among them), then redraws everything.
-  const patch = ["git apply <<'PATCH'\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\nPATCH"];
-  const session = await mountSession(patch, { expanded: true });
-  const beforeLoad = session.frame();
+  const commands = ["git apply <<'PATCH'\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\nPATCH", "cat > index.html <<'EOF'\n<h1 class=\"title\">Hello</h1>\nEOF"];
+  const draw = ({ components }) => components.map(row => { row.invalidate(); return row.render(120); });
+  const session = await mountSession(commands, { expanded: true });
+  const beforeLoad = draw(session);
   const heredocFree = await mountSession(sessionCommands(PAST_CALLS).filter(command => !command.includes("<<")));
   heredocFree.frame();
   await loadAllHighlightLanguages();
   takeWork();
   heredocFree.frame();
   assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "New grammars cannot change a command without a heredoc");
-  const fresh = (await mountSession(patch, { expanded: true })).frame();
-  assert.notDeepEqual(fresh, beforeLoad, "The fixture must draw the PATCH body differently once diff is loaded");
-  assert.deepEqual(session.frame(), fresh, "After the deferred grammars load, a redraw must match a fresh render");
+  const fresh = draw(await mountSession(commands, { expanded: true }));
+  for (const [index, command] of commands.entries()) {
+    assert.notDeepEqual(fresh[index], beforeLoad[index], `The fixture needs a deferred grammar: ${command}`);
+  }
+  assert.deepEqual(draw(session), fresh, "After the deferred grammars load, a redraw must match a fresh render");
+  takeWork();
+  draw(session);
+  assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "Now that the grammars have loaded, file colors must survive redraw without preparing the commands again");
 });
 
 test("redrawing a long session does not re-format or re-highlight its past Bash calls", async () => {

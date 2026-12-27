@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { highlightCode, initTheme } from "@earendil-works/pi-coding-agent";
+import { getLanguageFromPath, highlightCode, initTheme } from "@earendil-works/pi-coding-agent";
 import { createBashHighlighter } from "../highlighting.js";
 
 initTheme("dark", false);
 const packageRoot = new URL("./", import.meta.resolve("@earendil-works/pi-coding-agent"));
 const { theme } = await import(new URL("modes/interactive/theme/theme.js", packageRoot).href);
-const highlighter = await createBashHighlighter(highlightCode);
+const highlighter = await createBashHighlighter(highlightCode, getLanguageFromPath);
 after(highlighter.dispose);
 
 test("source at the size limit is colored; one character more is returned complete and plain", () => {
@@ -142,12 +142,57 @@ test("a quoted marker that names no language takes the language of the program t
   }
 });
 
-test("a body that its command does not run as a script keeps Bash string colors", () => {
+test("cat that writes a quoted heredoc to app.py colors its body as Python", () => {
+  const body = 'def greet(name: str) -> str:\n    return f"Hello, {name}!"\n\nprint(greet("Pi"))\n';
+  const source = `cat > app.py <<'EOF'\n${body}EOF\nprintf after`;
+  const result = highlighter.highlight(source, theme);
+  assert.equal(stripVTControlCharacters(result), source, "Coloring must leave the script, delimiter and following command unchanged");
+  assert.ok(result.includes(highlightCode(body, "python").join("\n")), `The file body must get Python colors, got ${JSON.stringify(result)}`);
+});
+
+test("the output filename colors cat heredocs while streaming and after the delimiter arrives", () => {
+  const python = "import json\nprint(True)\n";
+  const javascript = 'const enabled=true;\nconsole.log("ready", enabled);\n';
+  for (const [header, language, body, end] of [
+    ["cat > app.py <<'EOF'", "python", python, "EOF"],
+    ["cat > app.py <<'EOF' 2>/dev/null", "python", python, "EOF"],
+    ['cat <<"END" > "my script.PY"', "python", python, "END"],
+    ["cd /tmp && cat 1>> ./app.mjs <<'EOF'", "javascript", javascript, "EOF"],
+    ["cat >> 'app.js' <<-'EOF'", "javascript", javascript, "\tEOF"],
+    ["cat > app.mjs <<'PY'", "python", python, "PY"],
+    ["node > output.py <<'EOF'", "javascript", javascript, "EOF"],
+  ]) {
+    for (const trailer of ["", `${end}\nprintf after`]) {
+      const source = `${header}\n${body}${trailer}`;
+      const result = highlighter.highlight(source, theme);
+      assert.ok(result.includes(highlightCode(body, language).join("\n")), `Expected ${language} colors for ${JSON.stringify(source)}`);
+      assert.equal(stripVTControlCharacters(result), source);
+    }
+  }
+});
+
+test("cat keeps Bash string colors when the destination or copy is ambiguous", () => {
+  for (const [header, marker = "'EOF'"] of [
+    ["cat > notes.unknown <<"], ["cat > app.py <<", "EOF"], ["cat > app.constructor <<"],
+    ["cat <<"], ["cat 2> errors.py <<"], ["cat data > app.py <<"],
+  ]) {
+    const source = `${header}${marker}\nprint(True)\nEOF`;
+    const result = highlighter.highlight(source, theme);
+    assert.equal(result.split("\n")[1], theme.fg("syntaxString", "print(True)"), `Must stay a Bash string: ${JSON.stringify(source)}`);
+    assert.equal(stripVTControlCharacters(result), source);
+  }
+  for (const header of ["cat > app.py <<'EOF' > notes.unknown", "cat > app.py <<'EOF' < input", "cat <<'EOF' && echo data > app.py", "cat > dump.py | cat <<'EOF'", "cat > app.py <<'EOF' another-input"]) {
+    const source = `${header}\nprint(True)\nEOF`;
+    assert.equal(highlighter.highlight(source, theme).split("\n")[1], theme.fg("syntaxString", "print(True)"), `Must stay a Bash string: ${JSON.stringify(source)}`);
+  }
+});
+
+test("a body that its command neither runs as a script nor writes verbatim to a recognized file keeps Bash string colors", () => {
   for (const command of [
     "python3 script.py ", "python3 script.py - ", "python3 -c 'import sys' ", "python3 -m json.tool ", "node -e 'run()' ", "node script.mjs ",
-    "cat > script.py ", "tee script.py ", "cat ", "grep python3 ", "echo node ", "ssh host python3 - ", "python3-config ", "uv run script.py ", "uv pip install python3 ",
+    "tee script.py ", "grep python3 ", "echo node ", "ssh host python3 - ", "python3-config ", "uv run script.py ", "uv pip install python3 ",
     "uv run tool.py --language python ", "uv run pytest -k python ", "uv run grep python ", "uv run build.py --target node ",
-    "python3 - && cat ", "python3 script.py; cat ", "python3 - | sort ", "while read -r line; do python3; done ", '"$PYTHON" - ',
+    "python3 - && wc ", "python3 script.py; wc ", "python3 - | sort ", "while read -r line; do python3; done ", '"$PYTHON" - ',
   ]) {
     for (const tail of ["", " > script.py", " | python3 -", " && python3 script.py"]) {
       const source = `${command}<<'EOF'${tail}\nprint(True)\nEOF`;
@@ -161,12 +206,13 @@ test("a body that its command does not run as a script keeps Bash string colors"
 test("heredocs that start on one command line never take a program's language, finished or at any streamed prefix", async () => {
   // The grammar gives such a heredoc the other one's body, or the commands after both.
   const injected = [];
-  const recorder = await createBashHighlighter((source, language) => { injected.push(source); return highlightCode(source, language); });
+  const recorder = await createBashHighlighter((source, language) => { injected.push(source); return highlightCode(source, language); }, getLanguageFromPath);
   try {
     for (const source of [
       "python3 - <<'EOF' 2>/dev/null || uv run python3 - <<'noop'\nEOF\nnoop\ngit status --short\ncat > notes.md <<'EOF'\nplain words\nEOF",
       "python3 - <<'EOF' || uv run python3 - <<'NOOP'\nprint(1)\nEOF\nprint(2)\nNOOP\ngit status",
       "cat > d.txt <<'DATA' && python3 - <<'EOF'\nplain data\nDATA\nprint(1)\nEOF\ngit status",
+      "cat > app.py <<'EOF' && cat > app.js <<'END'\nprint(1)\nEOF\nconsole.log(2)\nEND\ngit status",
       "python3 - <<'EOF' || \\\n  uv run python3 - <<'NOOP'\nprint(1)\nEOF\nprint(2)\nNOOP\ngit status",
     ]) {
       for (let length = 0; length <= source.length; length++) {
@@ -180,10 +226,11 @@ test("heredocs that start on one command line never take a program's language, f
   }
 });
 
-test("a body colored by its command takes its colors at every streamed prefix, in any surrounding Bash", () => {
+test("a body colored by its command or filename takes its colors at every streamed prefix, in surrounding Bash", () => {
   const body = "import os\nEOFS = {'EOF': True}\n  EOF\nprint('שלום 🚀')\n";
   for (const [before, after] of [
     ["python3 - <<'EOF'\n", "EOF\nprintf after"], ["cd /tmp && python3 - <<'EOF' 2>&1 | tail -3\n", "EOF\nprintf after"],
+    ["cat > app.py <<'EOF'\n", "EOF\nprintf after"], ["cat <<'EOF' > 'app test.py'\n", "EOF\nprintf after"],
     ["for id in 1 2; do\n  uv run python3 - \"$id\" <<'EOF'\n", "EOF\ndone"], ["output=$(cd /tmp && python3 - <<'EOF'\n", "EOF\n)"],
     ["if true; then python3 - > out.txt <<'EOF'\n", "EOF\nfi"], ["cat <<'EOF' > notes\ntext\nEOF\npython3 - <<'EOF'\n", "EOF"],
   ]) {

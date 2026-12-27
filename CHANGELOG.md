@@ -2,6 +2,10 @@
 
 <!-- Pi shows new entries after an update: what's new for the user (improvements, fixes, breaking changes), in one to three short lines. Add yours at the top, under "## Unreleased"; the release writes the version number. -->
 
+## Unreleased
+
+- See syntax colors while writing files with `cat > app.py <<'EOF'`: the filename picks the language.
+
 ## 1.0.23
 
 - Heredocs marked `'EOF'` now get the colors of the program that runs them: Python or Node, also through `uv run`.

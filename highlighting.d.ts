@@ -10,8 +10,9 @@ export type BashHighlighter = {
   dispose(): void;
 };
 
-export type HighlightCode = (source: string, language: string) => string[];
+export type HighlightCode = (source: string, language: string, fromFile?: boolean) => string[];
+export type LanguageFromPath = (path: string) => string | undefined;
 
 export const MAX_SOURCE_LENGTH: number;
 
-export function createBashHighlighter(highlightCode: HighlightCode): Promise<BashHighlighter>;
+export function createBashHighlighter(highlightCode: HighlightCode, languageFromPath?: LanguageFromPath): Promise<BashHighlighter>;
