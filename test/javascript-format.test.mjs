@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { createAgentSession, createBashToolDefinition, DefaultResourceLoader, initTheme, SessionManager, SettingsManager, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createBashToolDefinition, DefaultResourceLoader, highlightCode, initTheme, SessionManager, SettingsManager, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import prettyBash from "../index.ts";
 
 initTheme("dark", false);
@@ -201,6 +201,18 @@ test("only quoted JavaScript bodies in commands within the size limit reach the 
     const oversized = `${COMPACT}/*${"x".repeat(16_384)}*/`;
     for (const command of [`cat <<JS\n${COMPACT}\nJS`, `node <<'TS'\n${COMPACT}\nTS`, `node <<'JS'\n${oversized}\nJS`]) call({ command }).plain();
     assert.equal(calls.length, 6, "Unquoted, non-JavaScript and oversized bodies are never offered");
+  });
+});
+
+test("a file that takes its JavaScript colors from its filename is shown as written", async () => {
+  const { calls, format } = stubFormatter();
+  await withSession([prettyBash, codemode(format)], ({ call }) => {
+    const command = `cat > index.mjs <<'EOF'\n${COMPACT}\nEOF`;
+    const { component, plain } = call({ command });
+    assert.match(plain(), /2 const a=\{b:1\};console\.log\(a\.b\);/, "The saved file's contents must be shown verbatim");
+    const colors = highlightCode(COMPACT, "javascript")[0];
+    assert.ok(component.render(100).some(line => line.includes(colors)), "Pi must color the file as JavaScript");
+    assert.equal(calls.length, 0, "A file inferred from its extension does not ask Codemode to format it");
   });
 });
 

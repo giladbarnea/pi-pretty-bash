@@ -12,18 +12,24 @@ const { loadAllHighlightLanguages } = await import(new URL("utils/syntax-highlig
 
 test("when Pi loads its remaining grammars, heredoc bodies are recolored and no other past call is prepared again", async () => {
   // Pi draws a resumed transcript before loading its deferred grammars (diff among them), then redraws everything.
-  const patch = ["git apply <<'PATCH'\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\nPATCH"];
-  const session = await mountSession(patch, { expanded: true });
-  const beforeLoad = session.frame();
+  const commands = ["git apply <<'PATCH'\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\nPATCH", "cat > index.html <<'EOF'\n<h1 class=\"title\">Hello</h1>\nEOF"];
+  const draw = ({ components }) => components.map(row => { row.invalidate(); return row.render(120); });
+  const session = await mountSession(commands, { expanded: true });
+  const beforeLoad = draw(session);
   const heredocFree = await mountSession(sessionCommands(PAST_CALLS).filter(command => !command.includes("<<")));
   heredocFree.frame();
   await loadAllHighlightLanguages();
   takeWork();
   heredocFree.frame();
   assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "New grammars cannot change a command without a heredoc");
-  const fresh = (await mountSession(patch, { expanded: true })).frame();
-  assert.notDeepEqual(fresh, beforeLoad, "The fixture must draw the PATCH body differently once diff is loaded");
-  assert.deepEqual(session.frame(), fresh, "After the deferred grammars load, a redraw must match a fresh render");
+  const fresh = draw(await mountSession(commands, { expanded: true }));
+  for (const [index, command] of commands.entries()) {
+    assert.notDeepEqual(fresh[index], beforeLoad[index], `The fixture needs a deferred grammar: ${command}`);
+  }
+  assert.deepEqual(draw(session), fresh, "After the deferred grammars load, a redraw must match a fresh render");
+  takeWork();
+  draw(session);
+  assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "Now that the grammars have loaded, file colors must survive redraw without preparing the commands again");
 });
 
 test("redrawing a long session does not re-format or re-highlight its past Bash calls", async () => {
@@ -36,14 +42,12 @@ test("redrawing a long session does not re-format or re-highlight its past Bash 
   assert.ok(redraw.formats + redraw.parses + redraw.queries <= 5, `A redraw of ${PAST_CALLS} past calls must not repeat their formatting or highlighting: ${JSON.stringify(redraw)}`);
 });
 
-test("rebuilding saved calls with Codemode's formatter prepares each call once, plus once per JavaScript heredoc", async () => {
-  const commands = sessionCommands(PAST_CALLS);
-  const javascriptCalls = commands.filter(command => command.startsWith("node <<'JS'")).length;
+test("rebuilding saved calls prepares only the rows Pi asks to draw", async () => {
   takeWork();
-  // Pi draws a saved call before setting its result; only a call with a JavaScript body may need a second preparation.
-  await mountSession(commands, { rebuilt: true, formatJavascript: source => source.replace("const table = {", "const table = {\n") });
-  const { formats } = takeWork();
-  assert.ok(formats <= PAST_CALLS + javascriptCalls, `${PAST_CALLS} saved calls with ${javascriptCalls} JavaScript heredocs were prepared ${formats} times`);
+  const { components } = await mountSession(sessionCommands(PAST_CALLS), { rebuilt: true });
+  assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "Pi has not drawn any of these rows yet");
+  assert.match(components.at(-1).render(120).join("\n"), /ok 199/, "The requested row must include its result");
+  assert.equal(takeWork().formats, 1, "Only the requested command should be formatted");
 });
 
 test("redrawn past calls match a fresh render, and a theme change recolors them", async () => {
@@ -59,7 +63,7 @@ test("redrawn past calls match a fresh render, and a theme change recolors them"
 
 test("a one-line command is colored once, for its title and its box", async () => {
   takeWork();
-  await mountSession(Array.from({ length: PAST_CALLS }, (_, index) => `git log --oneline -${index}`));
+  (await mountSession(Array.from({ length: PAST_CALLS }, (_, index) => `git log --oneline -${index}`))).frame();
   assert.equal(takeWork().parses, PAST_CALLS);
 });
 
@@ -103,6 +107,7 @@ test("a call handed over by /reload does not keep the earlier load's formatter i
   const formatter = await liveCallThenReload();
   takeWork();
   const reloaded = await mountSession([command], { rebuilt: true, reloaded: true });
+  reloaded.frame();
   assert.equal(takeWork().formats, 0, "The fixture must hand the call over");
   setFlagsFromString("--expose-gc");
   const collectGarbage = runInNewContext("gc");

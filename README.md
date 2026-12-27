@@ -43,7 +43,8 @@ Agents cram chains, subshells and loops onto one dense line. Pretty Bash lays th
 Quote a heredoc delimiter to declare its language, like a Markdown fence.
 
 - **Labels:** `'PY'`, `'JS'`, `'TS'`, `'JSON'`, `'DIFF'`, `'RUBY'` and a few aliases get that language's colors from Pi's own highlighter.
-- **Or just run it:** under any other all-capital quoted delimiter, such as `'EOF'`, a body that `python`, `node` or `uv run python` runs as its script gets that language's colors too. Every other body stays a Bash string.
+- **Or just run it:** under any other all-capital quoted delimiter, such as `'EOF'`, a body that `python`, `node` or `uv run python` runs as its script gets that language's colors too.
+- **Or write a file:** `cat > app.py <<'EOF'` gets Python colors from the filename.
 - **Live while streaming:** the body takes its colors before the closing delimiter arrives.
 - **JavaScript laid out too:** with [Pretty Codemode](https://github.com/giladbarnea/pi-pretty-codemode) loaded, a closed JavaScript body is formatted once the call has fully arrived.
 
