@@ -397,8 +397,7 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
       }
       if (!context.isPartial) finish(state);
       const { command, timeout } = (args ?? {}) as BashArguments;
-      // Let Pi fall back for malformed arguments before it hands the component to the TUI.
-      if (typeof (command ?? "") !== "string") throw new TypeError("Bash command must be a string");
+      const input = String(command ?? "");
       // The bullet turns red exactly when the result caption does: a final result Pi marks as an error.
       const bullet = context.executionStarted && context.isPartial && state.endedAt === undefined ? "warning" : !context.isPartial && context.isError ? "error" : "accent";
       const { toolCallId, invalidate, argsComplete, isPartial, expanded } = context;
@@ -407,7 +406,7 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
         const format = javascript && (argsComplete || (!isPartial && javascript.savedCalls.includes(toolCallId, state, invalidate)))
           ? (state.formatJavascript ??= cachedJavascriptFormat(javascript.format))
           : undefined;
-        return commandRows(preparedCommand(state, command ?? "", theme, highlighter, format), highlighter, timeout, theme, bullet, expanded);
+        return commandRows(preparedCommand(state, input, theme, highlighter, format), highlighter, timeout, theme, bullet, expanded);
       });
     },
     renderResult(result: Result, options, theme: Theme, context: Context) {
