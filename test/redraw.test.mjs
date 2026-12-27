@@ -42,14 +42,12 @@ test("redrawing a long session does not re-format or re-highlight its past Bash 
   assert.ok(redraw.formats + redraw.parses + redraw.queries <= 5, `A redraw of ${PAST_CALLS} past calls must not repeat their formatting or highlighting: ${JSON.stringify(redraw)}`);
 });
 
-test("rebuilding saved calls with Codemode's formatter prepares each call once, plus once per JavaScript heredoc", async () => {
-  const commands = sessionCommands(PAST_CALLS);
-  const javascriptCalls = commands.filter(command => command.startsWith("node <<'JS'")).length;
+test("rebuilding saved calls prepares only the rows Pi asks to draw", async () => {
   takeWork();
-  // Pi draws a saved call before setting its result; only a call with a JavaScript body may need a second preparation.
-  await mountSession(commands, { rebuilt: true, formatJavascript: source => source.replace("const table = {", "const table = {\n") });
-  const { formats } = takeWork();
-  assert.ok(formats <= PAST_CALLS + javascriptCalls, `${PAST_CALLS} saved calls with ${javascriptCalls} JavaScript heredocs were prepared ${formats} times`);
+  const { components } = await mountSession(sessionCommands(PAST_CALLS), { rebuilt: true });
+  assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "Pi has not drawn any of these rows yet");
+  assert.match(components.at(-1).render(120).join("\n"), /ok 199/, "The requested row must include its result");
+  assert.equal(takeWork().formats, 1, "Only the requested command should be formatted");
 });
 
 test("redrawn past calls match a fresh render, and a theme change recolors them", async () => {
@@ -65,7 +63,7 @@ test("redrawn past calls match a fresh render, and a theme change recolors them"
 
 test("a one-line command is colored once, for its title and its box", async () => {
   takeWork();
-  await mountSession(Array.from({ length: PAST_CALLS }, (_, index) => `git log --oneline -${index}`));
+  (await mountSession(Array.from({ length: PAST_CALLS }, (_, index) => `git log --oneline -${index}`))).frame();
   assert.equal(takeWork().parses, PAST_CALLS);
 });
 
@@ -109,6 +107,7 @@ test("a call handed over by /reload does not keep the earlier load's formatter i
   const formatter = await liveCallThenReload();
   takeWork();
   const reloaded = await mountSession([command], { rebuilt: true, reloaded: true });
+  reloaded.frame();
   assert.equal(takeWork().formats, 0, "The fixture must hand the call over");
   setFlagsFromString("--expose-gc");
   const collectGarbage = runInNewContext("gc");

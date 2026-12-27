@@ -65,15 +65,16 @@ type RenderState = { startedAt?: number; endedAt?: number; timer?: ReturnType<ty
 type KeptRow = Pick<RenderState, "command" | "json" | "output">;
 type Context = Omit<Parameters<NonNullable<ToolRenderers["renderCall"]>>[2], "state"> & { state: RenderState };
 type ParsedOutput = { body: string; status: string };
+type Draw = (width: number, limit: number) => string[];
 
 class BashDisplay implements Component {
   private width?: number;
   private lines?: string[];
-  private draw: (width: number, limit: number) => string[];
+  private draw: Draw;
 
-  /** `draw` lays out in `width` columns; every line it returns must fit `limit`. */
-  constructor(draw: (width: number, limit: number) => string[]) {
-    this.draw = draw;
+  /** Prepare on the first draw; subsequent widths reuse the prepared text. */
+  constructor(prepare: () => Draw) {
+    this.draw = (width, limit) => (this.draw = prepare())(width, limit);
   }
 
   invalidate(): void {
@@ -198,7 +199,7 @@ function themeColors(theme: Theme): string {
  */
 function preparedCommand(state: RenderState, input: string, theme: Theme, highlighter: BashHighlighter, formatJavascript: FormatJavascript | undefined): PreparedCommand {
   const colors = themeColors(theme);
-  // A formatter change matters only to a command whose highlighting offered a JavaScript body; Pi draws every saved call without it first.
+  // A formatter change matters only to a command whose highlighting offered a JavaScript body.
   if (state.command?.input === input && state.command.colors === colors && (state.command.grammars === undefined || state.command.grammars === grammarSet()) && (state.command.formatJavascript === formatJavascript || !state.command.offered)) return state.command;
   usedGrammars = undefined;
   let offered = false;
@@ -233,9 +234,9 @@ function boxedOnce(last: Boxed | undefined, text: string, limit: number, theme: 
 }
 
 /** Draw the command, using a numbered box for multiline formatted input; collapsed boxes hide their middle rows.
- * @example commandRows(preparedCommand(state, "echo hi", theme, highlighter, undefined), highlighter, undefined, theme, "accent", false).render(80) // A syntax-colored Bash header.
+ * @example commandRows(preparedCommand(state, "echo hi", theme, highlighter, undefined), highlighter, undefined, theme, "accent", false)(79, 80) // A syntax-colored Bash header.
  */
-function commandRows(prepared: PreparedCommand, highlighter: BashHighlighter, timeout: number | undefined, theme: Theme, bullet: "warning" | "error" | "accent", expanded: boolean): Component {
+function commandRows(prepared: PreparedCommand, highlighter: BashHighlighter, timeout: number | undefined, theme: Theme, bullet: "warning" | "error" | "accent", expanded: boolean): Draw {
   const { command, sourceLines, highlighted, title } = prepared;
   const prefix = `${theme.fg(bullet, "● ")}${theme.bold("Bash ")}`;
   const facts = commandFacts(command, timeout);
@@ -251,7 +252,7 @@ function commandRows(prepared: PreparedCommand, highlighter: BashHighlighter, ti
     const nameWidth = prefixWidth + visibleWidth(name);
     return nameWidth <= width ? `${prefix}${theme.fg("accent", name)}${nameWidth + suffixWidth <= width ? suffix : ""}` : prefix.trimEnd();
   };
-  return new BashDisplay((width, limit) => {
+  return (width, limit) => {
     const heading = fit(header(width), limit);
     if (sourceLines.length === 1 && prefixWidth + titleWidth + suffixWidth <= width) return [heading];
     const numberWidth = sourceLines.length > 1 ? Math.max(2, String(sourceLines.length).length) : 0;
@@ -260,7 +261,7 @@ function commandRows(prepared: PreparedCommand, highlighter: BashHighlighter, ti
     if (expanded || rows.length <= PREVIEW_ROWS) return [heading, ...box(rows, width, limit, theme)];
     const hint = boxRows([`${theme.fg("muted", `… ${rows.length - PREVIEW_ROWS} more lines · `)}${keyHint("app.tools.expand", "to expand")}`], width, limit, theme);
     return [heading, ...box([...rows.slice(0, PREVIEW_ROWS / 2), ...hint, ...rows.slice(-PREVIEW_ROWS / 2)], width, limit, theme)];
-  });
+  };
 }
 
 /** Remove untrusted terminal instructions before applying renderer-owned styling.
@@ -396,46 +397,52 @@ export default async function prettyBash(pi: ExtensionAPI): Promise<void> {
       }
       if (!context.isPartial) finish(state);
       const { command, timeout } = (args ?? {}) as BashArguments;
-      // Format only complete arguments: Pi can draw a closed heredoc while the model is still sending them.
-      // Saved calls never get argsComplete when Pi rebuilds the chat, but their final result proves the arguments ended;
-      // like Codemode's previews, only the newest 256 of them are formatted.
-      const format = javascript && (context.argsComplete || (!context.isPartial && javascript.savedCalls.includes(context.toolCallId, state, context.invalidate)))
-        ? (state.formatJavascript ??= cachedJavascriptFormat(javascript.format))
-        : undefined;
+      // Let Pi fall back for malformed arguments before it hands the component to the TUI.
+      if (typeof (command ?? "") !== "string") throw new TypeError("Bash command must be a string");
       // The bullet turns red exactly when the result caption does: a final result Pi marks as an error.
       const bullet = context.executionStarted && context.isPartial && state.endedAt === undefined ? "warning" : !context.isPartial && context.isError ? "error" : "accent";
-      return commandRows(preparedCommand(state, command ?? "", theme, highlighter, format), highlighter, timeout, theme, bullet, context.expanded);
+      const { toolCallId, invalidate, argsComplete, isPartial, expanded } = context;
+      return new BashDisplay(() => {
+        // Saved calls never get argsComplete, but a final result lets the newest 256 format their JavaScript.
+        const format = javascript && (argsComplete || (!isPartial && javascript.savedCalls.includes(toolCallId, state, invalidate)))
+          ? (state.formatJavascript ??= cachedJavascriptFormat(javascript.format))
+          : undefined;
+        return commandRows(preparedCommand(state, command ?? "", theme, highlighter, format), highlighter, timeout, theme, bullet, expanded);
+      });
     },
     renderResult(result: Result, options, theme: Theme, context: Context) {
-      const output = result.content.filter(part => part.type === "text").map(part => part.text).join("\n");
-      const details = result.details as BashToolDetails | undefined;
-      const parsed = parseOutput(output, context.isError, options.isPartial);
-      if (details?.truncation?.truncated) parsed.body = parsed.body.replace(/\n*\[Showing [^\]]*\]\s*$/, "");
       if (!options.isPartial) {
         finish(context.state);
         if (finished.get(context.toolCallId)?.deref() !== context.state) finished.set(context.toolCallId, new WeakRef(context.state));
       }
       const duration = context.durationMs ?? (context.state.startedAt === undefined ? undefined : (context.state.endedAt ?? Date.now()) - context.state.startedAt);
-      const truncation = details?.truncation;
-      const count = parsed.body ? parsed.body.split("\n").length : 0;
-      const countLabel = truncation?.truncated ? `${truncation.outputLines}/${truncation.totalLines} lines` : `${count} line${count === 1 ? "" : "s"}`;
-      const caption = [
-        theme.fg(options.isPartial ? "warning" : context.isError ? "error" : "success", parsed.status),
-        ...(duration === undefined ? [] : [theme.fg("muted", `${(duration / 1000).toFixed(1)}s`)]),
-        ...(count ? [theme.fg("muted", countLabel)] : []),
-        ...(truncation?.truncated ? [`${theme.fg("warning", "truncated")} ${theme.fg("dim", `${kilobytes(truncation.outputBytes)} / ${kilobytes(truncation.totalBytes)}`)}`] : []),
-      ].join(theme.fg("dim", " · "));
-      const highlightable = !options.isPartial && !truncation?.truncated && output.length <= JSON_HIGHLIGHT_MAX_BYTES && Buffer.byteLength(output, "utf8") <= JSON_HIGHLIGHT_MAX_BYTES;
-      const json = highlightable ? styledJson(context.state, parsed.body, themeColors(theme)) : undefined;
-      const styled = json ?? parsed.body.split("\n").map(line => theme.fg("toolOutput", line)).join("\n");
-      return new BashDisplay((width, limit) => {
-        if (!parsed.body.trim()) return ["", fit(`${caption}${theme.fg("dim", " · ")}${theme.fg("muted", options.isPartial ? "waiting for output" : "no output")}`, limit)];
-        const { rows } = context.state.output = boxedOnce(context.state.output, styled, limit, theme, () => boxRows(styled.split("\n"), width, limit, theme));
-        const skippedCount = options.expanded ? 0 : Math.max(0, rows.length - PREVIEW_ROWS);
-        const visualLines = rows.slice(skippedCount);
-        const hint = skippedCount ? boxRows([`${theme.fg("muted", `… ${skippedCount} earlier lines · `)}${keyHint("app.tools.expand", "to expand")}`], width, limit, theme) : [];
-        const outputPath = details?.fullOutputPath ? wrapTextWithAnsi(theme.fg("muted", `Full output: ${displayText(details.fullOutputPath)}`), width).map(line => fit(line, limit)) : [];
-        return ["", ...box([...hint, ...visualLines], width, limit, theme, caption), ...outputPath];
+      const { state, isError } = context;
+      return new BashDisplay(() => {
+        const output = result.content.filter(part => part.type === "text").map(part => part.text).join("\n");
+        const details = result.details as BashToolDetails | undefined;
+        const truncation = details?.truncation;
+        const parsed = parseOutput(output, isError, options.isPartial);
+        if (truncation?.truncated) parsed.body = parsed.body.replace(/\n*\[Showing [^\]]*\]\s*$/, "");
+        const count = parsed.body ? parsed.body.split("\n").length : 0;
+        const countLabel = truncation?.truncated ? `${truncation.outputLines}/${truncation.totalLines} lines` : `${count} line${count === 1 ? "" : "s"}`;
+        const caption = [
+          theme.fg(options.isPartial ? "warning" : isError ? "error" : "success", parsed.status),
+          ...(duration === undefined ? [] : [theme.fg("muted", `${(duration / 1000).toFixed(1)}s`)]),
+          ...(count ? [theme.fg("muted", countLabel)] : []),
+          ...(truncation?.truncated ? [`${theme.fg("warning", "truncated")} ${theme.fg("dim", `${kilobytes(truncation.outputBytes)} / ${kilobytes(truncation.totalBytes)}`)}`] : []),
+        ].join(theme.fg("dim", " · "));
+        const highlightable = !options.isPartial && !truncation?.truncated && output.length <= JSON_HIGHLIGHT_MAX_BYTES && Buffer.byteLength(output, "utf8") <= JSON_HIGHLIGHT_MAX_BYTES;
+        const json = highlightable ? styledJson(state, parsed.body, themeColors(theme)) : undefined;
+        const styled = json ?? parsed.body.split("\n").map(line => theme.fg("toolOutput", line)).join("\n");
+        return (width, limit) => {
+          if (!parsed.body.trim()) return ["", fit(`${caption}${theme.fg("dim", " · ")}${theme.fg("muted", options.isPartial ? "waiting for output" : "no output")}`, limit)];
+          const { rows } = state.output = boxedOnce(state.output, styled, limit, theme, () => boxRows(styled.split("\n"), width, limit, theme));
+          const skippedCount = options.expanded ? 0 : Math.max(0, rows.length - PREVIEW_ROWS);
+          const visualLines = rows.slice(skippedCount);
+          const hint = skippedCount ? boxRows([`${theme.fg("muted", `… ${skippedCount} earlier lines · `)}${keyHint("app.tools.expand", "to expand")}`], width, limit, theme) : [];
+          const outputPath = details?.fullOutputPath ? wrapTextWithAnsi(theme.fg("muted", `Full output: ${displayText(details.fullOutputPath)}`), width).map(line => fit(line, limit)) : [];
+          return ["", ...box([...hint, ...visualLines], width, limit, theme, caption), ...outputPath];
+        };
       });
     },
   };
