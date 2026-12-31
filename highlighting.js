@@ -10,6 +10,8 @@ import { Language, Parser, Query } from "web-tree-sitter";
 /** @typedef {import('web-tree-sitter').Node} BashNode */
 /** @typedef {{name: string, fromFile?: true}} HeredocLanguage */
 /** @typedef {{start: number, end: number, pattern: number, style: number}} Span */
+/** @typedef {{start: number, end: number, draw: () => string}} EmbeddedCode */
+/** @typedef {{switches: RegExp, values: RegExp}} CommandOptions */
 
 // Cooperative work limits, not a wall-clock deadline. Past the source or work limit the source is returned uncolored.
 export const MAX_SOURCE_LENGTH = 16_384;
@@ -24,6 +26,23 @@ const HEREDOC_LANGUAGES = new Map([
 ]);
 /** @type {ReadonlyMap<string, string>} */
 const PROGRAM_LANGUAGES = new Map([['python', 'python'], ['node', 'javascript']]);
+const PYTHON_EVAL = /^-[bBdEiIOPqRsSuvx]*c$/;
+const NODE_EVAL = /^(?:-[ep]|--eval|--print)$/;
+const INTERPRETER_NAME = /^(?:[\w./-]+\/)?(node|python[\d.]*)$/;
+const EVAL_FLAG_IN_SOURCE = /\s-(?:[ep]|[bBdEiIOPqRsSuvx]*c|-(?:eval|print))(?=[\s"'=])/;
+// Skip only options whose arity is known: a script operand or a value that looks like -e/-c must not select a language.
+/** @type {Record<'node' | 'python' | 'uv', CommandOptions>} */
+const OPTIONS = {
+  node: {
+    switches: /^--(?:no-warnings|enable-source-maps|(?:no-)?experimental-(?:strip-types|transform-types))$/,
+    values: /^(?:-[rC]|--(?:input-type|require|import|conditions|(?:experimental-)?loader|env-file(?:-if-exists)?))$/,
+  },
+  python: { switches: /^-[bBdEiIOPqRsSuvx]+$/, values: /^-[WX]$/ },
+  uv: {
+    switches: /^(?:-[qv]|--(?:no-project|no-sync|isolated|quiet|verbose|offline|locked|frozen))$/,
+    values: /^(?:-p|--(?:python|with(?:-editable|-requirements)?|directory|project))$/,
+  },
+};
 // One rule for every program: it runs the heredoc as its script when only flags, or flags and a lone `-`, follow its name.
 // Any other word there may be a file, a module or inline code that reads the body as data, so the body keeps its Bash colors.
 // `uv run` may stand before the name, with flags of at most one value each. No flag can also match as the name, so the pattern takes linear time.
@@ -67,6 +86,110 @@ function loadGrammar() {
   const cached = grammars.get(Language) ?? Parser.init().then(() => Language.load(fileURLToPath(new URL('./assets/tree-sitter-bash.wasm', import.meta.url))));
   grammars.set(Language, cached);
   return cached;
+}
+
+/** Stop at the first argument that isn't a known interpreter or launcher option.
+ * @param {BashNode[]} args
+ * @param {number} start
+ * @param {CommandOptions} options
+ * @returns {number}
+ * @example afterOptions(args, 0, OPTIONS.node) // 2 for `--input-type module -e '...'`.
+ */
+function afterOptions(args, start, options) {
+  let index = start;
+  for (; index < args.length; index++) {
+    const text = args[index].text;
+    if (options.switches.test(text)) continue;
+    const equals = text.indexOf('=');
+    const flag = equals < 0 ? text : text.slice(0, equals);
+    if (!options.values.test(flag)) break;
+    if (equals < 0) index++;
+  }
+  return index;
+}
+
+/** Find the standalone script word selected by a Node or Python eval flag, not by a file or module operand.
+ * @param {BashNode} command
+ * @param {string} source
+ * @returns {{argument: BashNode, language: string} | undefined}
+ * @example evalArgument(command, "uv run python3 -c 'print(42)'") // The quoted argument and 'python'.
+ */
+function evalArgument(command, source) {
+  let name = command.childForFieldName('name')?.text ?? '';
+  if (!/(?:^|\/)(?:node|python[\d.]*|uv)$/.test(name)) return undefined;
+  const args = command.childrenForFieldName('argument');
+  let index = 0;
+  if (name.split('/').at(-1) === 'uv' && args[0]?.text === 'run') {
+    index = afterOptions(args, 1, OPTIONS.uv);
+    name = args[index++]?.text ?? '';
+  }
+  const interpreter = INTERPRETER_NAME.exec(name)?.[1];
+  if (!interpreter) return undefined;
+  const python = interpreter !== 'node';
+  const flags = python ? PYTHON_EVAL : NODE_EVAL;
+  index = afterOptions(args, index, python ? OPTIONS.python : OPTIONS.node);
+  const option = args[index];
+  if (!option) return undefined;
+  const following = args[index + 1];
+  const gap = following && source.slice(option.endIndex, following.startIndex).replaceAll('\\\n', '');
+  let argument = gap && flags.test(option.text) ? following : undefined;
+  if (option.type === 'concatenation' && option.childCount === 2) {
+    const flag = option.firstChild?.text ?? '';
+    if (python ? flags.test(flag) : flag === '--eval=') argument = option.lastChild ?? undefined;
+  }
+  if (!argument || argument.hasError) return undefined;
+  if (argument.type !== 'raw_string' && (argument.type !== 'string' || argument.namedChildren.some(child => child.type !== 'string_content'))) return undefined;
+  return { argument, language: python ? 'python' : 'javascript' };
+}
+
+/** Color the literal interpreted text, then restore the Bash escape backslashes to their display positions.
+ * @param {string} source
+ * @param {string} language
+ * @param {HighlightCode} highlightCode
+ * @returns {string}
+ * @example colorDoubleQuoted('print(\\"hi\\")', 'python', highlightCode) // Colored Python, still showing both backslashes.
+ */
+function colorDoubleQuoted(source, language, highlightCode) {
+  /** @type {number[]} */
+  const escapes = [];
+  const script = source.replace(/\\([$`"\\])/g, (_escaped, character, index) => {
+    escapes.push(index - escapes.length);
+    return character;
+  });
+  const colored = highlightCode(script, language).join('\n');
+  if (!escapes.length) return colored;
+  let position = 0;
+  let escape = 0;
+  return colored.replace(/\x1b\[[\d;]*m|[\s\S]/g, token => {
+    if (token.startsWith('\x1b') || position++ !== escapes[escape]) return token;
+    escape++;
+    return '\\' + token;
+  });
+}
+
+/** Locate a literal body in shell code, never inside a substitution or a heredoc's data.
+ * @param {BashNode} command
+ * @param {string} source
+ * @param {HighlightCode} highlightCode
+ * @returns {EmbeddedCode | undefined}
+ * @example inlineCode(command, "node -e '1+2'", highlightCode) // A colored `1+2`, without the outer quotes.
+ */
+function inlineCode(command, source, highlightCode) {
+  const script = evalArgument(command, source);
+  if (!script) return undefined;
+  for (let parent = command.parent; parent; parent = parent.parent) {
+    if (parent.type === 'command_substitution' || parent.type === 'process_substitution' || parent.type === 'heredoc_body' || parent.type === 'ERROR') return undefined;
+  }
+  const { argument, language } = script;
+  const start = argument.startIndex + 1;
+  const end = argument.endIndex - 1;
+  if (start >= end || end >= source.length) return undefined;
+  // The Bash grammar can split a continued word into two arguments. Do not color just its first segment.
+  if (/^(?:\\\n)+[^\s;&|()<>]/.test(source.slice(argument.endIndex))) return undefined;
+  const body = source.slice(start, end);
+  const doubleQuoted = argument.type === 'string';
+  if (doubleQuoted && body.includes('\\\n')) return undefined;
+  return { start, end, draw: () => doubleQuoted ? colorDoubleQuoted(body, language, highlightCode) : highlightCode(body, language).join('\n') };
 }
 
 /** Read an explicitly quoted language label.
@@ -213,7 +336,7 @@ function paint(source, owners, theme) {
 }
 
 /** Initialize a synchronous, theme-aware Bash highlighter. Callers supply already-sanitized display text
- * and the host's code highlighter for heredoc bodies in another language, so no second Pi runtime is imported.
+ * and the host's code highlighter for embedded languages, so no second Pi runtime is imported.
  * @param {HighlightCode} highlightCode
  * @param {LanguageFromPath} [languageFromPath]
  * @returns {Promise<BashHighlighter>}
@@ -277,8 +400,14 @@ export async function createBashHighlighter(highlightCode, languageFromPath = ()
         spans.sort((left, right) => (right.end - right.start) - (left.end - left.start) || left.pattern - right.pattern);
         const owners = new Uint8Array(source.length);
         for (const span of spans) owners.fill(span.style, span.start, span.end);
-        let output = '';
-        let position = 0;
+        /** @type {EmbeddedCode[]} */
+        const embedded = [];
+        if (EVAL_FLAG_IN_SOURCE.test(source) && /(?:node|python[\d.]*)\s/.test(source)) {
+          for (const command of tree.rootNode.descendantsOfType('command')) {
+            const code = inlineCode(command, source, highlightCode);
+            if (code) embedded.push(code);
+          }
+        }
         for (const redirect of mayHoldHeredoc ? tree.rootNode.descendantsOfType('heredoc_redirect') : []) {
           const start = redirect.namedChildren.find(node => node?.type === 'heredoc_start');
           const body = redirect.namedChildren.find(node => node?.type === 'heredoc_body');
@@ -287,14 +416,21 @@ export async function createBashHighlighter(highlightCode, languageFromPath = ()
           // tree-sitter-bash starts the body after its leading whitespace and blank lines; the host highlights the body as written.
           const headerEnd = source.indexOf('\n', source.slice(0, body.startIndex).trimEnd().length);
           const bodyStart = headerEnd + 1;
-          if (headerEnd < 0 || bodyStart < position || bodyStart >= source.length) continue;
+          if (headerEnd < 0 || bodyStart >= source.length) continue;
           const end = Math.min(body.endIndex, source.length);
-          output += paint(source.slice(position, bodyStart), owners.subarray(position, bodyStart), theme);
-          const bodySource = source.slice(bodyStart, end);
-          // The body runs up to its terminator, so a <<- terminator's leading tabs end it; they stay out of the formatter.
-          const code = bodySource.slice(0, bodySource.lastIndexOf('\n') + 1);
-          const display = formatJavascript && !language.fromFile && language.name === 'javascript' && closedInSource(redirect, source, start.text.slice(1, -1)) ? formatJavascript(code) + bodySource.slice(code.length) : bodySource;
-          output += highlightCode(display, language.name, language.fromFile).join('\n');
+          embedded.push({ start: bodyStart, end, draw: () => {
+            const bodySource = source.slice(bodyStart, end);
+            // The body runs up to its terminator, so a <<- terminator's leading tabs end it; they stay out of the formatter.
+            const code = bodySource.slice(0, bodySource.lastIndexOf('\n') + 1);
+            const display = formatJavascript && !language.fromFile && language.name === 'javascript' && closedInSource(redirect, source, start.text.slice(1, -1)) ? formatJavascript(code) + bodySource.slice(code.length) : bodySource;
+            return highlightCode(display, language.name, language.fromFile).join('\n');
+          } });
+        }
+        let output = '';
+        let position = 0;
+        for (const { start, end, draw } of embedded.sort((left, right) => left.start - right.start)) {
+          if (start < position) continue;
+          output += paint(source.slice(position, start), owners.subarray(position, start), theme) + draw();
           position = end;
         }
         return output + paint(source.slice(position), owners.subarray(position), theme);

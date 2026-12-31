@@ -142,6 +142,48 @@ test("a quoted marker that names no language takes the language of the program t
   }
 });
 
+test("literal Python and Node eval arguments use their language's colors without changing Bash text", () => {
+  const python = 'import json; print("שלום 🚀", True)';
+  const javascript = 'const text = "$HOME"; console.log(text);';
+  for (const [command, body, language, spelling = body, quote = "'"] of [
+    ["python3 -c ", python, "python"],
+    ["MODE=dev /usr/bin/python3.14 -I -c ", python, "python"],
+    ["uv run --no-project -p python3 python3 -c ", python, "python"],
+    ["python -c", python, "python"],
+    ["node -e ", javascript, "javascript"],
+    ["node --input-type module --eval=", javascript, "javascript"],
+    ["node -p ", "40 + 2", "javascript"],
+    ["python3 -c ", python, "python", python.replaceAll('"', '\\"'), '"'],
+    ["node -e ", javascript, "javascript", javascript.replace(/["$]/g, "\\$&"), '"'],
+  ]) {
+    const source = `printf '🚀'; ${command}${quote}${spelling}${quote} | sort`;
+    const styled = highlightCode(body, language).join("\n");
+    const expected = spelling === body ? styled : styled.replace(/["$]/g, "\\$&");
+    const actual = highlighter.highlight(source, theme, () => assert.fail("Inline scripts are colored as written, not reformatted"));
+    assert.equal(stripVTControlCharacters(actual), source);
+    assert.ok(actual.includes(theme.fg("syntaxString", quote) + expected + theme.fg("syntaxString", quote)), `Expected ${language} colors inside the Bash quotes: ${JSON.stringify(actual)}`);
+    assert.ok(actual.endsWith(highlighter.highlight("sort", theme)), "The next pipeline stage keeps its Bash colors");
+  }
+});
+
+test("nonliteral code and non-eval arguments keep their Bash colors", () => {
+  for (const argument of [
+    '"const x = $VALUE;"', '"const x = ${VALUE:-42};"', '"print($(printf 42))"',
+    '"print($((40 + 2)))"', '"console.log(`echo hi`)"', '"$(node -e \'console.log(1)\')"',
+    `'const x = '"$VALUE"`, '$CODE', '"const x = 1;', '$"const x = 1;"', "'run()'\\\n'$CODE'",
+  ]) {
+    const source = `node -e ${argument}`;
+    const unchanged = highlighter.highlight(`node -r ${argument.replace("node -e", "node -r")}`, theme).replaceAll("-r", "-e");
+    assert.equal(highlighter.highlight(source, theme), unchanged, `Must stay Bash-colored: ${source}`);
+  }
+  const python = '"import os; print(\'$HOME\')"';
+  assert.equal(highlighter.highlight(`python3 -c ${python}`, theme), highlighter.highlight(`python3 -m ${python}`, theme).replace("-m", "-c"));
+  for (const invocation of ["node script.mjs -e", "node -- -e", "node --require -e", "python3 -m module -c", "python3 script.py -c", "echo node -e"]) {
+    const source = `${invocation} 'const enabled = true;'`;
+    assert.ok(highlighter.highlight(source, theme).endsWith(theme.fg("syntaxString", "'const enabled = true;'")), `Must stay a Bash string: ${source}`);
+  }
+});
+
 test("cat that writes a quoted heredoc to app.py colors its body as Python", () => {
   const body = 'def greet(name: str) -> str:\n    return f"Hello, {name}!"\n\nprint(greet("Pi"))\n';
   const source = `cat > app.py <<'EOF'\n${body}EOF\nprintf after`;

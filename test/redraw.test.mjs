@@ -3,16 +3,20 @@ import { test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { takeWork } from "../bench/work-counter.mjs";
-import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { highlightCode, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { mountSession, sessionCommands } from "../bench/session.mjs";
 
 const PAST_CALLS = 200;
 const packageRoot = new URL("./", import.meta.resolve("@earendil-works/pi-coding-agent"));
 const { loadAllHighlightLanguages } = await import(new URL("utils/syntax-highlight.js", packageRoot).href);
 
-test("when Pi loads its remaining grammars, heredoc bodies are recolored and no other past call is prepared again", async () => {
+test("when Pi loads its remaining grammars, affected scripts are recolored and no other past call is prepared again", async () => {
   // Pi draws a resumed transcript before loading its deferred grammars (diff among them), then redraws everything.
-  const commands = ["git apply <<'PATCH'\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\nPATCH", "cat > index.html <<'EOF'\n<h1 class=\"title\">Hello</h1>\nEOF"];
+  const commands = [
+    "git apply <<'PATCH'\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\nPATCH",
+    "cat > index.html <<'EOF'\n<h1 class=\"title\">Hello</h1>\nEOF",
+    "node -e 'const page = html`<b>hey</b>`;'",
+  ];
   const draw = ({ components }) => components.map(row => { row.invalidate(); return row.render(120); });
   const session = await mountSession(commands, { expanded: true });
   const beforeLoad = draw(session);
@@ -40,6 +44,20 @@ test("redrawing a long session does not re-format or re-highlight its past Bash 
   const redraw = takeWork();
   // Generous: any per-frame work that scales with past calls lands far above this.
   assert.ok(redraw.formats + redraw.parses + redraw.queries <= 5, `A redraw of ${PAST_CALLS} past calls must not repeat their formatting or highlighting: ${JSON.stringify(redraw)}`);
+});
+
+test("quoted scripts in a long saved session keep their colors on redraw, including calls older than 256", async () => {
+  const commands = Array.from({ length: 1024 }, (_, index) => index % 2
+    ? `node -e 'const total = ${index}; console.log(total);'`
+    : `python3 -c 'import json; print(${index})'`);
+  const session = await mountSession(commands, { rebuilt: true });
+  const initial = session.frame();
+  assert.ok(initial.find(line => line.includes("import"))?.includes(highlightCode("import", "python")[0]), "The first Python call keeps its keyword color");
+  assert.ok(initial.find(line => line.includes("const"))?.includes(highlightCode("const", "javascript")[0]), "The first Node call keeps its keyword color");
+  takeWork();
+  assert.deepEqual(session.frame(), initial);
+  assert.deepEqual(takeWork(), { formats: 0, parses: 0, queries: 0 }, "A redraw must not re-prepare any saved script");
+  session.shutDown("quit");
 });
 
 test("rebuilding saved calls prepares only the rows Pi asks to draw", async () => {
