@@ -184,6 +184,21 @@ test("nonliteral code and non-eval arguments keep their Bash colors", () => {
   }
 });
 
+test("inline scripts stay Bash-colored inside substitutions but get colors before and after them", () => {
+  const before = "const first = 1;";
+  const after = "import json; print(True)";
+  const hidden = ["const inCommand = 2;", "const inProcess = 3;", "const inHeredoc = 4;"];
+  const source = `node -e '${before}' && echo "$(node -e '${hidden[0]}')" > >(node -e '${hidden[1]}')\n`
+    + "cat <<EOF\n" + `$(node -e '${hidden[2]}')\nEOF\npython -c '${after}'`;
+  const colored = highlighter.highlight(source, theme);
+  assert.equal(stripVTControlCharacters(colored), source);
+  assert.ok(colored.includes(highlightCode(before, "javascript").join("\n")), "The script before the substitutions keeps JavaScript colors");
+  assert.ok(colored.includes(highlightCode(after, "python").join("\n")), "The script after the heredoc keeps Python colors");
+  for (const script of hidden) {
+    assert.ok(!colored.includes(highlightCode(script, "javascript").join("\n")), `Must not add JavaScript colors inside a substitution: ${script}`);
+  }
+});
+
 test("cat that writes a quoted heredoc to app.py colors its body as Python", () => {
   const body = 'def greet(name: str) -> str:\n    return f"Hello, {name}!"\n\nprint(greet("Pi"))\n';
   const source = `cat > app.py <<'EOF'\n${body}EOF\nprintf after`;

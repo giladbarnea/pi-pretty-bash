@@ -30,6 +30,7 @@ const PYTHON_EVAL = /^-[bBdEiIOPqRsSuvx]*c$/;
 const NODE_EVAL = /^(?:-[ep]|--eval|--print)$/;
 const INTERPRETER_NAME = /^(?:[\w./-]+\/)?(node|python[\d.]*)$/;
 const EVAL_FLAG_IN_SOURCE = /\s-(?:[ep]|[bBdEiIOPqRsSuvx]*c|-(?:eval|print))(?=[\s"'=])/;
+const INLINE_EXCLUDED_SUBTREES = new Set(['command_substitution', 'process_substitution', 'heredoc_body', 'ERROR']);
 // Skip only options whose arity is known: a script operand or a value that looks like -e/-c must not select a language.
 /** @type {Record<'node' | 'python' | 'uv', CommandOptions>} */
 const OPTIONS = {
@@ -167,7 +168,29 @@ function colorDoubleQuoted(source, language, highlightCode) {
   });
 }
 
-/** Locate a literal body in shell code, never inside a substitution or a heredoc's data.
+/** Visit commands once, skipping expansions, heredoc data and recovery subtrees.
+ * @param {BashNode} root
+ * @returns {Generator<BashNode>}
+ * @example [...inlineCommands(root)] // Only `echo` in `echo "$(node -e '1')"`.
+ */
+function* inlineCommands(root) {
+  const cursor = root.walk();
+  try {
+    // Bash lists nest to the left. Advance the cursor instead of walking to the root for each command.
+    for (;;) {
+      const type = cursor.nodeType;
+      if (type === 'command') yield cursor.currentNode;
+      if (!INLINE_EXCLUDED_SUBTREES.has(type) && cursor.gotoFirstChild()) continue;
+      while (!cursor.gotoNextSibling()) {
+        if (!cursor.gotoParent()) return;
+      }
+    }
+  } finally {
+    cursor.delete();
+  }
+}
+
+/** Locate a literal body in a command without changing its shell quotes.
  * @param {BashNode} command
  * @param {string} source
  * @param {HighlightCode} highlightCode
@@ -177,9 +200,6 @@ function colorDoubleQuoted(source, language, highlightCode) {
 function inlineCode(command, source, highlightCode) {
   const script = evalArgument(command, source);
   if (!script) return undefined;
-  for (let parent = command.parent; parent; parent = parent.parent) {
-    if (parent.type === 'command_substitution' || parent.type === 'process_substitution' || parent.type === 'heredoc_body' || parent.type === 'ERROR') return undefined;
-  }
   const { argument, language } = script;
   const start = argument.startIndex + 1;
   const end = argument.endIndex - 1;
@@ -402,11 +422,10 @@ export async function createBashHighlighter(highlightCode, languageFromPath = ()
         for (const span of spans) owners.fill(span.style, span.start, span.end);
         /** @type {EmbeddedCode[]} */
         const embedded = [];
-        if (EVAL_FLAG_IN_SOURCE.test(source) && /(?:node|python[\d.]*)\s/.test(source)) {
-          for (const command of tree.rootNode.descendantsOfType('command')) {
-            const code = inlineCode(command, source, highlightCode);
-            if (code) embedded.push(code);
-          }
+        const commands = EVAL_FLAG_IN_SOURCE.test(source) && /(?:node|python[\d.]*)\s/.test(source) ? inlineCommands(tree.rootNode) : [];
+        for (const command of commands) {
+          const code = inlineCode(command, source, highlightCode);
+          if (code) embedded.push(code);
         }
         for (const redirect of mayHoldHeredoc ? tree.rootNode.descendantsOfType('heredoc_redirect') : []) {
           const start = redirect.namedChildren.find(node => node?.type === 'heredoc_start');

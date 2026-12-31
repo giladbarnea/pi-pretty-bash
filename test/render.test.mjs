@@ -121,6 +121,17 @@ test("node -e in a pipeline uses the same colors as a JavaScript heredoc", () =>
   assert.match(inline.plain, /│\s+7 " \| sort -u\s+│/);
 });
 
+test("a long list of inline scripts colors in one responsive draw", () => {
+  const command = Array(860).fill("node -e '1'").join(" && ");
+  const startedAt = performance.now();
+  const { lines } = render(command, "", { expanded: true, width: 120 });
+  const elapsed = performance.now() - startedAt;
+  assert.ok(elapsed < 1_000, `Drawing the list took ${elapsed.toFixed(0)} ms`);
+  const number = highlightCode("1", "javascript")[0];
+  const coloredScripts = lines.join("\n").split(number).length - 1;
+  assert.equal(coloredScripts, 860, "The list should draw every script with JavaScript colors");
+});
+
 test("direct Bash keeps JavaScript colors on a JS body line that starts with the label", () => {
   const { lines, plain } = render("node <<'JS'\nJSON.stringify({a: true});\nJS\nprintf after", "");
   const bodyRow = lines.find(line => /│\s+2 JSON\.stringify/.test(stripVTControlCharacters(line)));
