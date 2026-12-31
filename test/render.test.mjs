@@ -103,6 +103,35 @@ test("direct Bash paints labelled heredoc bodies in their language while streami
   assert.match(rendered, /5 printf after/, "The command following the terminator remains visible");
 });
 
+test("node -e in a pipeline uses the same colors as a JavaScript heredoc", () => {
+  const body = [
+    "import { readFile } from 'node:fs/promises';",
+    "const orders = JSON.parse(await readFile('orders.json', 'utf8'));",
+    "for (const order of orders.filter(o => o.total > 100)) {",
+    "  console.log(order.id, order.total); // large ones only",
+    "}",
+  ];
+  const options = { expanded: true, width: 120 };
+  const inline = render(`node --input-type=module -e "\n${body.join("\n")}\n" | sort -u`, "", options);
+  const heredoc = render(`node --input-type=module <<'EOF' | sort -u\n${body.join("\n")}\nEOF`, "", options);
+  const rows = draw => draw.lines.filter(line => /│\s+[2-6] /.test(stripVTControlCharacters(line)));
+  assert.equal(rows(inline).length, body.length);
+  assert.deepEqual(rows(inline), rows(heredoc), "The quoted script must draw exactly like the heredoc body");
+  assert.match(inline.plain, /│\s+1 node --input-type=module -e "\s+│/);
+  assert.match(inline.plain, /│\s+7 " \| sort -u\s+│/);
+});
+
+test("a long list of inline scripts colors in one responsive draw", () => {
+  const command = Array(860).fill("node -e '1'").join(" && ");
+  const startedAt = performance.now();
+  const { lines } = render(command, "", { expanded: true, width: 120 });
+  const elapsed = performance.now() - startedAt;
+  assert.ok(elapsed < 1_000, `Drawing the list took ${elapsed.toFixed(0)} ms`);
+  const number = highlightCode("1", "javascript")[0];
+  const coloredScripts = lines.join("\n").split(number).length - 1;
+  assert.equal(coloredScripts, 860, "The list should draw every script with JavaScript colors");
+});
+
 test("direct Bash keeps JavaScript colors on a JS body line that starts with the label", () => {
   const { lines, plain } = render("node <<'JS'\nJSON.stringify({a: true});\nJS\nprintf after", "");
   const bodyRow = lines.find(line => /│\s+2 JSON\.stringify/.test(stripVTControlCharacters(line)));
